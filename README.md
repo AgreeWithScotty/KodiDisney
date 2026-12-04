@@ -4,7 +4,7 @@ Kodi 21 repository for KodiDisney add-ons.
 
 Add `https://agreewithscotty.github.io/KodiDisney/` in Kodi's File manager. Install from zip file and choose `repository.kodidisney-0.1.0.zip`.
 
-The testing feed is `https://agreewithscotty.github.io/KodiDisney/testing/`. The same install zip is listed there.
+The testing feed is `https://agreewithscotty.github.io/KodiDisney/testing/`. Install `repository.kodidisney.testing-0.1.0.zip` from that folder. It reads the testing info, checksum, and datadir.
 
 ## Branches
 
@@ -14,7 +14,7 @@ The testing feed is `https://agreewithscotty.github.io/KodiDisney/testing/`. The
 | `testing` | Same commit as `main` until a build is held for testing. The Update repository workflow publishes add-on folders from `testing` to `docs/testing`. |
 | `release` | Public source. It currently has the branch map and the workflows only. The Update repository workflow publishes add-on folders from `release` to the public feed (`docs/` on `main`). |
 
-`plugin.video.kodidisney` is a placeholder directory. It has no add-on code yet.
+`plugin.video.kodidisney` 0.1.0 is Smooth Disney+. It is published on the testing feed, not the public feed.
 
 `repository.kodidisney` 0.1.0 reads the public Pages feed:
 

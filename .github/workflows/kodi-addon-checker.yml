@@ -21,10 +21,16 @@ jobs:
       - name: Install kodi-addon-checker
         run: python -m pip install kodi-addon-checker==0.0.37
 
-      - name: Check repository.kodidisney
+      - name: Check add-ons
         run: |
-          if [ ! -f repository.kodidisney/addon.xml ]; then
-            echo "repository.kodidisney is not on this branch."
+          addons=()
+          for addon in repository.kodidisney plugin.video.kodidisney repository.kodidisney.testing; do
+            if [ -f "$addon/addon.xml" ]; then
+              addons+=("$addon")
+            fi
+          done
+          if [ "${#addons[@]}" -eq 0 ]; then
+            echo "No add-on folders on this branch."
             exit 0
           fi
-          python -m kodi_addon_checker --branch omega repository.kodidisney
+          python -m kodi_addon_checker --branch omega "${addons[@]}"

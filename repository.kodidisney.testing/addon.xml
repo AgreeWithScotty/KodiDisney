@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<addon id="repository.kodidisney.testing" name="KodiDisney Testing Repository" version="0.1.0" provider-name="Scott">
+  <requires>
+    <import addon="xbmc.addon" version="21.0.0"/>
+  </requires>
+  <extension point="xbmc.addon.repository" name="KodiDisney Testing Repository">
+    <dir>
+      <info compressed="false">https://agreewithscotty.github.io/KodiDisney/testing/addons.xml</info>
+      <checksum verify="md5">https://agreewithscotty.github.io/KodiDisney/testing/addons.xml.md5</checksum>
+      <datadir zip="true">https://agreewithscotty.github.io/KodiDisney/testing/</datadir>
+    </dir>
+  </extension>
+  <extension point="xbmc.addon.metadata">
+    <summary lang="en_GB">KodiDisney Testing Repository</summary>
+    <description lang="en_GB">KodiDisney Testing Repository installs and updates test builds on Kodi 21. It does not publish the public feed.</description>
+    <platform>all</platform>
+    <license>GPL-3.0-or-later</license>
+    <source>https://github.com/AgreeWithScotty/KodiDisney</source>
+    <news>0.1.0[CR]- Read the testing Pages feed.</news>
+    <assets>
+      <icon>icon.png</icon>
+      <fanart>fanart.jpg</fanart>
+    </assets>
+  </extension>
+</addon>

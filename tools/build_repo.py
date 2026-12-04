@@ -27,6 +27,7 @@ ROOT = Path(__file__).resolve().parents[1]
 DOCS = ROOT / "docs"
 PAGES = "https://agreewithscotty.github.io/KodiDisney"
 REPO_ID = "repository.kodidisney"
+TESTING_REPO_ID = "repository.kodidisney.testing"
 ZIP_DATE = (1980, 1, 1, 0, 0, 0)
 SKIP_TOP = {".git", ".github", "docs", "tools", ".sources"}
 SKIP_DIRS = {"__pycache__", ".git"}
@@ -160,12 +161,22 @@ def index_paths(directory):
     return "/KodiDisney/" + rel, "%s/%s/" % (PAGES, rel)
 
 
-def write_index(directory, zip_name, size_bytes):
-    """Write an Apache HTML listing Kodi parses. The href is the zip filename."""
-    if zip_name.startswith(("/", ".")) or "/" in zip_name or "\\" in zip_name:
-        fail("index href must be a plain filename, not %s" % zip_name)
+def write_index(directory, zips):
+    """Write an Apache HTML listing Kodi parses. Each href is a zip filename."""
     index_of, folder_url = index_paths(directory)
-    kilobytes = max(1, size_bytes // 1024)
+    rows = []
+    names = []
+    for zip_name, size_bytes in zips:
+        if zip_name.startswith(("/", ".")) or "/" in zip_name or "\\" in zip_name:
+            fail("index href must be a plain filename, not %s" % zip_name)
+        kilobytes = max(1, size_bytes // 1024)
+        rows.append(
+            '<tr><td valign="top">&nbsp;</td><td><a href="%s">%s</a></td>'
+            '<td align="right">1980-01-01 00:00  </td>'
+            '<td align="right"> %dK</td><td>&nbsp;</td></tr>\n'
+            % (zip_name, zip_name, kilobytes)
+        )
+        names.append(zip_name)
     html = (
         '<!DOCTYPE HTML PUBLIC "-//W3C//DTD HTML 3.2 Final//EN">\n'
         "<html>\n"
@@ -180,23 +191,22 @@ def write_index(directory, zip_name, size_bytes):
         '<th><a href="?C=S;O=A">Size</a></th>'
         '<th><a href="?C=D;O=A">Description</a></th></tr>\n'
         '   <tr><th colspan="5"><hr></th></tr>\n'
-        '<tr><td valign="top">&nbsp;</td><td><a href="%s">%s</a></td>'
-        '<td align="right">1980-01-01 00:00  </td>'
-        '<td align="right"> %dK</td><td>&nbsp;</td></tr>\n'
+        "%s"
         '   <tr><th colspan="5"><hr></th></tr>\n'
         "</table>\n"
         "</body></html>\n"
-    ) % (index_of, index_of, zip_name, zip_name, kilobytes)
+    ) % (index_of, index_of, "".join(rows))
     targets = kodi_link_targets(html)
-    if targets != [zip_name]:
+    if targets != names:
         fail("index.html is not readable by Kodi's HTTP directory parser: %r" % (targets,))
-    resolved = urllib.parse.urljoin(folder_url, zip_name)
-    if resolved != folder_url + zip_name:
-        fail("index.html href does not resolve under %s: %s" % (folder_url, resolved))
     directory_path = folder_url.split("://", 1)[1].split("/", 1)[1]
-    kodi_url = "https://agreewithscotty.github.io/" + directory_path + targets[0]
-    if kodi_url != resolved:
-        fail("Kodi would request %s instead of %s" % (kodi_url, resolved))
+    for zip_name in names:
+        resolved = urllib.parse.urljoin(folder_url, zip_name)
+        if resolved != folder_url + zip_name:
+            fail("index.html href does not resolve under %s: %s" % (folder_url, resolved))
+        kodi_url = "https://agreewithscotty.github.io/" + directory_path + zip_name
+        if kodi_url != resolved:
+            fail("Kodi would request %s instead of %s" % (kodi_url, resolved))
     write_bytes(directory / "index.html", html.encode("utf-8"))
 
 
@@ -226,10 +236,12 @@ def publish_tree(source, output, public):
         return
     output.mkdir(parents=True, exist_ok=True)
     fragments = {}
-    install_name = None
-    install_size = None
+    root_zips = []
     published_ids = set()
     for addon_id, version, addon_dir, fragment in addons:
+        if public and addon_id == TESTING_REPO_ID:
+            print("%s: leaving %s off the public feed" % (label, addon_id))
+            continue
         filename = "%s-%s.zip" % (addon_id, version)
         dest_dir = output / addon_id
         dest = dest_dir / filename
@@ -247,10 +259,13 @@ def publish_tree(source, output, public):
         fragments[addon_id] = fragment
         published_ids.add(addon_id)
         print("%s: %s %s (%s bytes)" % (label, addon_id, version, len(data)))
-        if addon_id == REPO_ID:
-            install_name = filename
-            install_size = len(data)
+        # The testing folder lists its own repository zip. The public folder
+        # lists repository.kodidisney. Both stay at the feed root for Kodi's
+        # file manager, next to the datadir copy.
+        root_ids = (REPO_ID,) if public else (TESTING_REPO_ID, REPO_ID)
+        if addon_id in root_ids:
             write_bytes(output / filename, data)
+            root_zips.append((filename, len(data)))
 
     keep = {".nojekyll"}
     if public:
@@ -260,15 +275,17 @@ def publish_tree(source, output, public):
             continue
         if child.is_dir():
             shutil.rmtree(child)
-        elif child.is_file() and child.suffix == ".zip" and child.name != install_name:
+        elif child.is_file() and child.suffix == ".zip" and child.name not in {name for name, _size in root_zips}:
             child.unlink()
 
     digest = write_addons_xml(output, fragments)
-    if install_name:
-        write_index(output, install_name, install_size)
-        print("%s install zip %s" % (label, install_name))
+    if not public:
+        root_zips.sort(key=lambda item: (0 if item[0].startswith(TESTING_REPO_ID) else 1, item[0]))
+    if root_zips:
+        write_index(output, root_zips)
+        print("%s install zip %s" % (label, ", ".join(name for name, _size in root_zips)))
     else:
-        print("%s: %s was not in this source, so no file-manager zip was written" % (label, REPO_ID))
+        print("%s: no repository zip was written for the file manager" % label)
     if public:
         nojekyll = output / ".nojekyll"
         if not nojekyll.exists():
