@@ -1,5 +1,28 @@
 <?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <addons>
+<addon id="plugin.video.kodidisney" name="Smooth Disney+" version="0.1.0" provider-name="AgreeWithScotty">
+  <requires>
+    <import addon="xbmc.python" version="3.0.1"/>
+    <import addon="inputstream.adaptive" version="21.5.0"/>
+    <import addon="script.module.inputstreamhelper" version="0.8.0"/>
+  </requires>
+  <extension point="xbmc.python.pluginsource" library="default.py">
+    <provides>video</provides>
+  </extension>
+  <extension point="xbmc.addon.metadata">
+    <summary lang="en_GB">Smooth Disney+</summary>
+    <description lang="en_GB">Browse and play your own Disney+ library on Kodi 21.</description>
+    <disclaimer lang="en_GB">Uses your own Disney+ account. Not affiliated with Disney.</disclaimer>
+    <platform>all</platform>
+    <license>GPL-3.0-only</license>
+    <source>https://github.com/AgreeWithScotty/KodiDisney</source>
+    <news>0.1.0[CR]- Sign in, home rails, search, and Widevine playback.</news>
+    <assets>
+      <icon>icon.png</icon>
+      <fanart>fanart.jpg</fanart>
+    </assets>
+  </extension>
+</addon>
 <addon id="repository.kodidisney" name="KodiDisney Repository" version="0.1.0" provider-name="Scott">
   <requires>
     <import addon="xbmc.addon" version="21.0.0"/>

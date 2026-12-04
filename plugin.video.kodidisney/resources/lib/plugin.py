@@ -1,0 +1,156 @@
+# -*- coding: utf-8 -*-
+"""Kodi screens for Smooth Disney+."""
+
+import urllib.parse
+
+import xbmc
+import xbmcaddon
+import xbmcgui
+import xbmcplugin
+import xbmcvfs
+
+from resources.lib.disney import Client, DisneyError, license_key
+
+
+def run(argv, transport=None):
+    base = argv[0]
+    handle = int(argv[1])
+    query = argv[2][1:] if len(argv) > 2 and argv[2].startswith("?") else ""
+    params = dict(urllib.parse.parse_qsl(query))
+    addon = xbmcaddon.Addon()
+    profile = xbmcvfs.translatePath(addon.getAddonInfo("profile"))
+    quality = addon.getSetting("quality") or "regular"
+    client = Client(profile, transport=transport, quality=quality)
+    action = params.get("action") or "root"
+    try:
+        if action == "root":
+            _root(handle, base, client)
+        elif action == "rail":
+            _show_titles(handle, base, client.rail(params.get("id") or ""))
+        elif action == "page":
+            _show_titles(handle, base, client.page(params.get("id") or ""))
+        elif action == "search":
+            text = params.get("q") or ""
+            if not text:
+                text = xbmcgui.Dialog().input("Search Disney+")
+            if text:
+                _show_titles(handle, base, client.search(text))
+            else:
+                xbmcplugin.endOfDirectory(handle, succeeded=False)
+        elif action == "play":
+            _play(handle, client, params.get("resource") or "")
+            return
+        elif action == "signout":
+            client.clear_session()
+            xbmcgui.Dialog().notification("Smooth Disney+", "Signed out", xbmcgui.NOTIFICATION_INFO, 3000)
+            xbmcplugin.endOfDirectory(handle, succeeded=False)
+            return
+        else:
+            xbmcplugin.endOfDirectory(handle, succeeded=False)
+    except DisneyError as error:
+        xbmc.log("Smooth Disney+ failed at %s" % error.stage, xbmc.LOGERROR)
+        xbmcgui.Dialog().ok("Smooth Disney+", "Disney+ did not accept that request.")
+        xbmcplugin.endOfDirectory(handle, succeeded=False)
+
+
+def _root(handle, base, client):
+    if not client.load_session():
+        if not _sign_in(client):
+            xbmcplugin.endOfDirectory(handle, succeeded=False)
+            return
+    for rail in client.home_rails():
+        _folder(handle, base, {"action": "rail", "id": rail["set_id"]}, rail["title"], rail.get("art") or "")
+    _folder(handle, base, {"action": "search"}, "Search", "")
+    _item(handle, base, {"action": "signout"}, "Sign out", "", folder=False, playable=False)
+    xbmcplugin.endOfDirectory(handle)
+
+
+def _sign_in(client):
+    dialog = xbmcgui.Dialog()
+    email = dialog.input("Disney+ email")
+    if not email or "@" not in email or len(email) > 200:
+        return False
+    client.request_code(email.strip())
+    code = dialog.input("Email code", type=xbmcgui.INPUT_NUMERIC)
+    if not code:
+        return False
+    client.confirm_code(email.strip(), code.strip())
+    profiles, active = client.profiles()
+    if len(profiles) <= 1:
+        return True
+    names = [row["name"] for row in profiles]
+    choice = dialog.select("Profile", names)
+    if choice < 0:
+        return True
+    selected = profiles[choice]
+    if selected["id"] == active:
+        return True
+    pin = None
+    if selected["pin"]:
+        pin = dialog.input("Profile PIN", type=xbmcgui.INPUT_NUMERIC)
+        if not pin:
+            return True
+    client.switch_profile(selected["id"], pin)
+    return True
+
+
+def _show_titles(handle, base, rows):
+    xbmcplugin.setContent(handle, "videos")
+    for row in rows:
+        if row.get("resource_id"):
+            _item(
+                handle,
+                base,
+                {"action": "play", "resource": row["resource_id"]},
+                row["title"],
+                row.get("art") or "",
+                plot=row.get("plot") or "",
+                folder=False,
+                playable=True,
+            )
+        elif row.get("page_id"):
+            _folder(handle, base, {"action": "page", "id": row["page_id"]}, row["title"], row.get("art") or "")
+    xbmcplugin.endOfDirectory(handle)
+
+
+def _play(handle, client, resource_id):
+    if not resource_id:
+        xbmcplugin.setResolvedUrl(handle, False, xbmcgui.ListItem())
+        return
+    if not _widevine_ready():
+        xbmcplugin.setResolvedUrl(handle, False, xbmcgui.ListItem())
+        return
+    plan = client.playback(resource_id)
+    item = xbmcgui.ListItem(path=plan["manifest"], offscreen=True)
+    manifest_type = "hls" if ".m3u8" in plan["manifest"] else "mpd"
+    item.setProperty("inputstream", "inputstream.adaptive")
+    item.setProperty("inputstream.adaptive.manifest_type", manifest_type)
+    item.setProperty("inputstream.adaptive.license_type", "com.widevine.alpha")
+    item.setProperty("inputstream.adaptive.license_key", license_key(plan))
+    item.setMimeType("application/vnd.apple.mpegurl" if manifest_type == "hls" else "application/dash+xml")
+    xbmcplugin.setResolvedUrl(handle, True, item)
+
+
+def _widevine_ready():
+    import inputstreamhelper
+
+    helper = inputstreamhelper.Helper("mpd", drm="com.widevine.alpha")
+    return helper.check_inputstream()
+
+
+def _folder(handle, base, query, title, art):
+    _item(handle, base, query, title, art, folder=True, playable=False)
+
+
+def _item(handle, base, query, title, art, plot="", folder=False, playable=False):
+    item = xbmcgui.ListItem(label=title, offscreen=True)
+    if art:
+        item.setArt({"thumb": art, "poster": art, "fanart": art})
+    tag = item.getVideoInfoTag()
+    tag.setTitle(title)
+    if plot:
+        tag.setPlot(plot)
+    if playable:
+        item.setProperty("IsPlayable", "true")
+    url = base + "?" + urllib.parse.urlencode(query)
+    xbmcplugin.addDirectoryItem(handle, url, item, isFolder=folder)

@@ -1,0 +1,20 @@
+msgid ""
+msgstr ""
+"Language: en_GB\n"
+"Content-Type: text/plain; charset=UTF-8\n"
+
+msgctxt "#30000"
+msgid "Playback"
+msgstr "Playback"
+
+msgctxt "#30001"
+msgid "Quality"
+msgstr "Quality"
+
+msgctxt "#30002"
+msgid "Standard"
+msgstr "Standard"
+
+msgctxt "#30003"
+msgid "High"
+msgstr "High"

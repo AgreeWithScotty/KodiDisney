@@ -31,3 +31,5 @@ Rebuild locally from the branch tips:
 ```bash
 python3 tools/build_repo.py --testing-ref testing --release-ref release
 ```
+
+Publish the working tree to the testing feed only with `python3 tools/build_repo.py --testing-source .`. That command does not change the public feed.

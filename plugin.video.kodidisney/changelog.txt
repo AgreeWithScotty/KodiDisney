@@ -1,0 +1,4 @@
+0.1.0
+- Sign in with your Disney+ email code.
+- Browse home rails, open a rail, and search.
+- Play through inputstream.adaptive and the service Widevine license request.

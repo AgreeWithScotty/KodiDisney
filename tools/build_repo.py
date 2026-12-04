@@ -315,14 +315,22 @@ def main():
         type=Path,
         help="Publish this working tree to both the public feed and docs/testing.",
     )
+    parser.add_argument(
+        "--testing-source",
+        type=Path,
+        help="Publish this working tree to docs/testing only. The public feed is not changed.",
+    )
     args = parser.parse_args()
+    if args.testing_source:
+        publish_tree(args.testing_source.resolve(), DOCS / "testing", public=False)
+        return
     if args.source:
         source = args.source.resolve()
         publish_tree(source, DOCS, public=True)
         publish_tree(source, DOCS / "testing", public=False)
         return
     if not args.testing_ref and not args.release_ref:
-        fail("pass --source, or --testing-ref and --release-ref")
+        fail("pass --source, --testing-source, or --testing-ref and --release-ref")
     if args.release_ref:
         publish_ref(args.release_ref, DOCS, public=True)
     if args.testing_ref:

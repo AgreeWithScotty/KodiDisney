@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<settings version="1">
+  <section id="plugin.video.kodidisney">
+    <category id="playback" label="30000">
+      <group id="1">
+        <setting id="quality" type="string" label="30001">
+          <level>0</level>
+          <default>regular</default>
+          <constraints>
+            <options>
+              <option label="30002">regular</option>
+              <option label="30003">high</option>
+            </options>
+            <allowempty>false</allowempty>
+          </constraints>
+          <control type="spinner" format="string"/>
+        </setting>
+      </group>
+    </category>
+  </section>
+</settings>
