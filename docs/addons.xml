@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<addons>
+<addon id="repository.kodidisney" name="KodiDisney Repository" version="0.1.0" provider-name="Scott">
+  <requires>
+    <import addon="xbmc.addon" version="21.0.0"/>
+  </requires>
+  <extension point="xbmc.addon.repository" name="KodiDisney Repository">
+    <dir>
+      <info compressed="false">https://agreewithscotty.github.io/KodiDisney/addons.xml</info>
+      <checksum verify="md5">https://agreewithscotty.github.io/KodiDisney/addons.xml.md5</checksum>
+      <datadir zip="true">https://agreewithscotty.github.io/KodiDisney/</datadir>
+    </dir>
+  </extension>
+  <extension point="xbmc.addon.metadata">
+    <summary lang="en_GB">KodiDisney Repository</summary>
+    <description lang="en_GB">KodiDisney Repository installs and updates KodiDisney add-ons on Kodi 21.</description>
+    <platform>all</platform>
+    <license>GPL-3.0-or-later</license>
+    <source>https://github.com/AgreeWithScotty/KodiDisney</source>
+    <news>0.1.0[CR]- KodiDisney Repository for Kodi 21.</news>
+    <assets>
+      <icon>icon.png</icon>
+      <fanart>fanart.jpg</fanart>
+    </assets>
+  </extension>
+</addon>
+</addons>
