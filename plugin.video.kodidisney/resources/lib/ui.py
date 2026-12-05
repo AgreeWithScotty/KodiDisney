@@ -127,6 +127,8 @@ class SmoothWindow(xbmcgui.WindowXML):
             self.setFocusId(FOCUS[name])
         except RuntimeError:
             pass
+        if name == "menu":
+            self._move_mark(119, FOCUS["menu"])
 
     def _note(self, text):
         try:
