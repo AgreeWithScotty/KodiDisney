@@ -1,3 +1,8 @@
+0.2.5
+- Wrap the details synopsis inside the visible column so words are not cut at the right edge.
+- Scroll a description taller than TvUi's 128px viewport.
+- Keep Play, Trailer, and Watchlist centered, matching TvUi's Gravity.CENTER.
+
 0.2.4
 - Paint TitleOrb's bottom scrim into the home circle and lay the title and meta in its slots so they do not collide.
 - Size the details synopsis to its lines, capped at TvUi's description viewport, and stack the meta under it.

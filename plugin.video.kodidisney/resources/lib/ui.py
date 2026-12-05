@@ -155,7 +155,7 @@ class SmoothWindow(xbmcgui.WindowXML):
         parts = [part.strip() for part in home_meta.split("  ·  ") if part.strip()]
         self.getControl(204).setLabel("  ·  ".join(parts[:3]))
         self.getControl(305).setLabel(item.get("detail_meta") or home_meta)
-        self.getControl(304).setText(item.get("synopsis") or plot)
+        # Width is applied in _layout before this text is wrapped again.
         try:
             self.getControl(321).setLabel("")
             self.getControl(321).setVisible(False)
@@ -322,9 +322,13 @@ class SmoothWindow(xbmcgui.WindowXML):
             summary = ""
             if self.hero:
                 summary = self.hero.get("synopsis") or self.hero.get("plot") or ""
-            # Description viewport is 128px on the 540 stage. Meta follows it, then the buttons.
-            box_h = _block_height(summary, 876, 32)
+            # Description column is 438px on the 540 stage. Viewport caps at 128px.
+            wrapped, box_h = _synopsis_block(summary)
             self._place(304, 960, 298, 876, box_h)
+            # Set the text after the width, or Kodi keeps the wrap from the wider XML box.
+            synopsis = self.getControl(304)
+            synopsis.setText("")
+            synopsis.setText(wrapped)
             y = 298 + box_h + 20
             self._place(305, 960, y, 876, 36)
             y += 36 + 20
@@ -510,22 +514,32 @@ def _draw_slot(draw, text, font_path, x, y, width, height, size):
     draw.text((tx, ty), text, font=font, fill=(242, 237, 226, 255))
 
 
-def _block_height(text, width, px=32):
-    """Line height matches TvUi description text (16px plus 4px spacing), doubled."""
+def _synopsis_font():
+    for path in (
+        "/usr/share/kodi/addons/skin.estuary/fonts/NotoSans-Regular.ttf",
+        "/usr/share/fonts/truetype/noto/NotoSans-Regular.ttf",
+    ):
+        if os.path.isfile(path):
+            return path
+    return ""
+
+
+def _synopsis_lines(text, width):
+    """Wrap on font13 (Noto Sans 30). Width stays inside the textbox clip."""
     from PIL import ImageFont
 
-    font_path = "/usr/share/fonts/truetype/noto/NotoSans-Regular.ttf"
+    text = " ".join((text or "").split())
     if not text:
-        return 48
-    if not os.path.isfile(font_path):
-        return 160
-    font = ImageFont.truetype(font_path, px)
-    words = text.split()
+        return []
+    path = _synopsis_font()
+    if not path:
+        return [text]
+    font = ImageFont.truetype(path, 30)
     lines = []
     current = ""
-    for word in words:
+    for word in text.split(" "):
         trial = word if not current else current + " " + word
-        if font.getbbox(trial)[2] <= width:
+        if font.getlength(trial) <= width:
             current = trial
         else:
             if current:
@@ -533,9 +547,20 @@ def _block_height(text, width, px=32):
             current = word
     if current:
         lines.append(current)
-    line_h = px + 8
-    # TvUi clamps the description viewport to 128px on the 540 stage.
-    return min(256, max(line_h, len(lines) * line_h + 8))
+    return lines
+
+
+def _synopsis_block(text):
+    """Return wrapped synopsis text and the textbox height.
+
+    TvUi's description viewport is 128px on the 540 stage (256 here). Taller
+    copy scrolls; the Kodi textbox autoscroll does that.
+    """
+    # 438px column doubled, minus the right edge the textbox clips.
+    lines = _synopsis_lines(text, 876 - 64)
+    line_h = 42
+    content_h = line_h if not lines else len(lines) * line_h + 8
+    return "\n".join(lines), min(256, max(line_h, content_h))
 
 
 def _home_titles(client):

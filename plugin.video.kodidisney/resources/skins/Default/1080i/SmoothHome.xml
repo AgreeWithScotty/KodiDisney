@@ -527,12 +527,14 @@
         <label></label>
       </control>
       <control type="textbox" id="304">
-        <left>780</left>
-        <top>290</top>
-        <width>1040</width>
-        <height>150</height>
+        <left>960</left>
+        <top>298</top>
+        <width>876</width>
+        <height>256</height>
         <font>font13</font>
         <textcolor>FFC5C5BF</textcolor>
+        <align>left</align>
+        <autoscroll delay="4000" time="2000" repeat="5000">true</autoscroll>
         <label></label>
       </control>
       <control type="label" id="305">
