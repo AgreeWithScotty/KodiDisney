@@ -23,12 +23,16 @@ def run(argv, transport=None):
     quality = addon.getSetting("quality") or "regular"
     client = Client(profile, transport=transport, quality=quality)
     action = params.get("action") or "root"
-    showcase = os.environ.get("KODIDISNEY_SHOWCASE") == "1" or params.get("showcase") == "1"
     try:
         if action == "root" and hasattr(xbmcgui, "WindowXML"):
-            from resources.lib.ui import open_home
-            open_home(client, showcase=showcase)
-            xbmcplugin.endOfDirectory(handle, succeeded=True, cacheToDisc=False)
+            # The videos window is already showing a modal busy dialog for this
+            # directory call. Opening WindowXML here is refused (window 13000)
+            # and doModal never returns, so the spinner stays up. Finish the
+            # directory first. RunScript starts only after this script returns
+            # and that dialog is gone.
+            xbmcplugin.endOfDirectory(handle, succeeded=False)
+            addon_id = addon.getAddonInfo("id") or "plugin.video.kodidisney"
+            xbmc.executebuiltin("RunScript(%s)" % addon_id)
             return
         if action == "root":
             _root(handle, base, client)
@@ -58,6 +62,18 @@ def run(argv, transport=None):
         xbmc.log(error.log_line(), xbmc.LOGERROR)
         xbmcgui.Dialog().ok("Smooth Disney+", error.dialog_text())
         xbmcplugin.endOfDirectory(handle, succeeded=False)
+
+
+def launch_window():
+    """Open the UI from RunScript, outside a plugin:// directory call."""
+    addon = xbmcaddon.Addon()
+    profile = xbmcvfs.translatePath(addon.getAddonInfo("profile"))
+    quality = addon.getSetting("quality") or "regular"
+    client = Client(profile, quality=quality)
+    showcase = os.environ.get("KODIDISNEY_SHOWCASE") == "1"
+    from resources.lib.ui import open_home
+
+    open_home(client, showcase=showcase)
 
 
 def _root(handle, base, client):

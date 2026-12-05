@@ -1,3 +1,7 @@
+0.2.6
+- Finish the plugin directory before opening the window. RunScript starts the UI after Kodi drops the busy dialog.
+- If that window still does not activate, close it and show a notification instead of waiting forever.
+
 0.2.5
 - Wrap the details synopsis inside the visible column so words are not cut at the right edge.
 - Scroll a description taller than TvUi's 128px viewport.

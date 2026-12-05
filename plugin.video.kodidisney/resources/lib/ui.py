@@ -2,6 +2,7 @@
 """WindowXML for Smooth Disney+. Layout follows the Smooth-Dis TV mockups."""
 
 import os
+import threading
 
 import xbmc
 import xbmcaddon
@@ -37,12 +38,55 @@ VIEWS = {
 FOCUS = {"signin": 102, "menu": 111, "home": 205, "details": 306, "search": 410, "brands": 510}
 
 
-def open_home(client, showcase=False):
+def _modal_busy():
+    return xbmc.getCondVisibility("Window.IsActive(busydialog)") or xbmc.getCondVisibility(
+        "Window.IsActive(busydialognocancel)"
+    )
+
+
+def open_home(client, showcase=False, activate_timeout=8):
+    """Show the window only after Kodi's directory busy dialog is gone.
+
+    A refused activation never reaches onInit. Poll for that, then close and
+    notify, so this call cannot sit in doModal forever.
+    """
+    ticks = max(1, int(activate_timeout * 10))
+    xbmc.executebuiltin("Dialog.Close(busydialog,true)")
+    xbmc.executebuiltin("Dialog.Close(busydialognocancel,true)")
+    for _ in range(ticks):
+        if not _modal_busy():
+            break
+        xbmc.sleep(100)
+    if _modal_busy():
+        xbmcgui.Dialog().notification(
+            "Smooth Disney+",
+            "Kodi was still busy, so the window was not opened.",
+            xbmcgui.NOTIFICATION_INFO,
+            4000,
+        )
+        return
     addon = xbmcaddon.Addon()
     window = SmoothWindow("SmoothHome.xml", addon.getAddonInfo("path"), "Default", "1080i")
     window.client = client
     window.showcase = showcase
+
+    def _bail_if_refused():
+        xbmc.sleep(int(activate_timeout * 1000))
+        if not window.opened:
+            try:
+                window.close()
+            except RuntimeError:
+                pass
+
+    threading.Thread(target=_bail_if_refused, daemon=True).start()
     window.doModal()
+    if not window.opened:
+        xbmcgui.Dialog().notification(
+            "Smooth Disney+",
+            "The window did not open.",
+            xbmcgui.NOTIFICATION_INFO,
+            4000,
+        )
     del window
 
 
@@ -56,8 +100,15 @@ class SmoothWindow(xbmcgui.WindowXML):
         self.results = []
         self.origin = "menu"
         self._paint_seq = 0
+        self.opened = False
+        self.finished = False
+
+    def close(self):
+        self.finished = True
+        xbmcgui.WindowXML.close(self)
 
     def onInit(self):
+        self.opened = True
         self._mock = _showcase_titles() if self.showcase else []
         if self.showcase:
             self._apply_hero(self._mock[0], art=_mock_art("menu-hero"))
@@ -113,10 +164,6 @@ class SmoothWindow(xbmcgui.WindowXML):
             return
         if self.view not in ("menu", "signin"):
             self._show("menu" if self.client and self.client.load_session() else "signin")
-            return
-        if not self.exit_armed:
-            self.exit_armed = True
-            self._note("Hit Back again to exit")
             return
         self.close()
 

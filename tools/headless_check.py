@@ -325,6 +325,8 @@ def main():
     home_request_matches_android()
     catalog_fields_follow_the_android_map()
     http_error_is_visible()
+    directory_call_does_not_open_the_window(profile)
+    refused_window_returns(profile)
 
 
 def otp_redeem_shape():
@@ -606,6 +608,124 @@ def http_error_is_visible():
     print("== http error ==")
     print(" ", caught.dialog_text().replace("\n", " | "))
     print(" ", detail)
+
+
+def directory_call_does_not_open_the_window(profile):
+    """plugin:// root must end the directory and must not enter doModal."""
+    import sys
+
+    xbmc = sys.modules["xbmc"]
+    xbmcgui = sys.modules["xbmcgui"]
+    xbmcplugin = sys.modules["xbmcplugin"]
+    builtins = []
+    modal = []
+
+    class WindowXML(object):
+        def __init__(self, *args, **kwargs):
+            pass
+
+        def doModal(self):
+            modal.append("doModal")
+            raise SystemExit("doModal ran inside the directory call")
+
+        def show(self):
+            modal.append("show")
+
+        def close(self):
+            modal.append("close")
+
+    xbmcgui.WindowXML = WindowXML
+    xbmc.executebuiltin = lambda command: builtins.append(command)
+    directory = []
+
+    def end_of_directory(handle, succeeded=True, **kwargs):
+        directory.append({"end": True, "succeeded": succeeded})
+
+    xbmcplugin.end_of_directory_prev = xbmcplugin.endOfDirectory
+    xbmcplugin.endOfDirectory = end_of_directory
+    from resources.lib.plugin import run
+
+    run(["plugin://plugin.video.kodidisney/", "1", ""])
+    xbmcplugin.endOfDirectory = xbmcplugin.end_of_directory_prev
+    del xbmcgui.WindowXML
+    if modal:
+        raise SystemExit("window method called from the directory: %s" % modal)
+    if not directory or directory[0].get("succeeded") is not False:
+        raise SystemExit("directory did not finish first: %s" % directory)
+    if not builtins or not builtins[0].startswith("RunScript(plugin.video.kodidisney"):
+        raise SystemExit("window was not queued: %s" % builtins)
+    print("== directory does not open the window ==")
+    print(" ", directory[0], builtins[0])
+
+
+def refused_window_returns(profile):
+    """A busy dialog or a refused activation must return and notify."""
+    import sys
+
+    xbmc = sys.modules["xbmc"]
+    xbmcgui = sys.modules["xbmcgui"]
+    xbmc.sleep = lambda _ms: None
+    xbmc.executebuiltin = lambda _command: None
+    state = {"busy": True}
+    xbmc.getCondVisibility = lambda _cond: state["busy"]
+    notes = []
+    calls = []
+
+    class Dialog(object):
+        def notification(self, heading, message, icon=None, time=0):
+            notes.append(message)
+
+    xbmcgui.Dialog = Dialog
+
+    class WindowXML(object):
+        def __init__(self, *args, **kwargs):
+            pass
+
+        def doModal(self):
+            import time
+
+            calls.append("doModal")
+            for _ in range(200):
+                if self.finished:
+                    return
+                time.sleep(0.01)
+            raise SystemExit("doModal hung after a refused activation")
+
+        def close(self):
+            calls.append("close")
+            self.finished = True
+
+    xbmcgui.WindowXML = WindowXML
+    sys.modules["xbmcaddon"].Addon = lambda: type(
+        "A",
+        (),
+        {
+            "getAddonInfo": lambda self, key: profile if key == "profile" else "",
+            "getSetting": lambda self, key: "regular" if key == "quality" else "",
+        },
+    )()
+    # Import after WindowXML exists so SmoothWindow subclasses this stub.
+    sys.modules.pop("resources.lib.ui", None)
+    import resources.lib
+
+    if hasattr(resources.lib, "ui"):
+        delattr(resources.lib, "ui")
+    from resources.lib.ui import open_home
+
+    open_home(object(), activate_timeout=0.2)
+    if calls:
+        raise SystemExit("busy dialog still called the window: %s" % calls)
+    if notes != ["Kodi was still busy, so the window was not opened."]:
+        raise SystemExit("busy path notes: %s" % notes)
+
+    state["busy"] = False
+    open_home(object(), activate_timeout=0.2)
+    if "doModal" not in calls or "close" not in calls:
+        raise SystemExit("refused activation calls: %s" % calls)
+    if "The window did not open." not in notes:
+        raise SystemExit("refused path notes: %s" % notes)
+    print("== refused window returns ==")
+    print(" ", " | ".join(notes))
 
 
 if __name__ == "__main__":
