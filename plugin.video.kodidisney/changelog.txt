@@ -1,3 +1,7 @@
+0.2.0
+- Open the Smooth Disney+ window: menu, home, arc, details, search, and sign-in.
+- Use the Smooth Disney+ wordmark for the icon and fanart.
+
 0.1.2
 - Send the published Android TV application version on explore and playback.
 - Refresh an expired account token, then keep the LoginSessionCheck token.

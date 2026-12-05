@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<fonts>
+  <fontset id="Default">
+    <font>
+      <name>DisneyTitle</name>
+      <filename>DejaVuSerif.ttf</filename>
+      <size>64</size>
+    </font>
+    <font>
+      <name>DisneyMenu</name>
+      <filename>DejaVuSans.ttf</filename>
+      <size>34</size>
+    </font>
+    <font>
+      <name>DisneyBody</name>
+      <filename>DejaVuSans.ttf</filename>
+      <size>24</size>
+    </font>
+    <font>
+      <name>DisneyMeta</name>
+      <filename>DejaVuSans.ttf</filename>
+      <size>22</size>
+    </font>
+  </fontset>
+</fonts>

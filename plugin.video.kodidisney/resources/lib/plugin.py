@@ -1,6 +1,7 @@
 # -*- coding: utf-8 -*-
 """Kodi screens for Smooth Disney+."""
 
+import os
 import urllib.parse
 
 import xbmc
@@ -22,7 +23,13 @@ def run(argv, transport=None):
     quality = addon.getSetting("quality") or "regular"
     client = Client(profile, transport=transport, quality=quality)
     action = params.get("action") or "root"
+    showcase = os.environ.get("KODIDISNEY_SHOWCASE") == "1" or params.get("showcase") == "1"
     try:
+        if action == "root" and hasattr(xbmcgui, "WindowXML"):
+            from resources.lib.ui import open_home
+            open_home(client, showcase=showcase)
+            xbmcplugin.endOfDirectory(handle, succeeded=True, cacheToDisc=False)
+            return
         if action == "root":
             _root(handle, base, client)
         elif action == "rail":
@@ -113,6 +120,24 @@ def _show_titles(handle, base, rows):
     xbmcplugin.endOfDirectory(handle)
 
 
+def _playback_item(plan):
+    item = xbmcgui.ListItem(path=plan["manifest"], offscreen=True)
+    manifest_type = "hls" if ".m3u8" in plan["manifest"] else "mpd"
+    item.setProperty("inputstream", "inputstream.adaptive")
+    item.setProperty("inputstream.adaptive.manifest_type", manifest_type)
+    item.setProperty("inputstream.adaptive.license_type", "com.widevine.alpha")
+    item.setProperty("inputstream.adaptive.license_key", license_key(plan))
+    item.setMimeType("application/vnd.apple.mpegurl" if manifest_type == "hls" else "application/dash+xml")
+    return item
+
+
+def play_now(client, resource_id):
+    if not resource_id or not _widevine_ready():
+        return
+    plan = client.playback(resource_id)
+    xbmc.Player().play(plan["manifest"], _playback_item(plan))
+
+
 def _play(handle, client, resource_id):
     if not resource_id:
         xbmcplugin.setResolvedUrl(handle, False, xbmcgui.ListItem())
@@ -121,14 +146,7 @@ def _play(handle, client, resource_id):
         xbmcplugin.setResolvedUrl(handle, False, xbmcgui.ListItem())
         return
     plan = client.playback(resource_id)
-    item = xbmcgui.ListItem(path=plan["manifest"], offscreen=True)
-    manifest_type = "hls" if ".m3u8" in plan["manifest"] else "mpd"
-    item.setProperty("inputstream", "inputstream.adaptive")
-    item.setProperty("inputstream.adaptive.manifest_type", manifest_type)
-    item.setProperty("inputstream.adaptive.license_type", "com.widevine.alpha")
-    item.setProperty("inputstream.adaptive.license_key", license_key(plan))
-    item.setMimeType("application/vnd.apple.mpegurl" if manifest_type == "hls" else "application/dash+xml")
-    xbmcplugin.setResolvedUrl(handle, True, item)
+    xbmcplugin.setResolvedUrl(handle, True, _playback_item(plan))
 
 
 def _widevine_ready():

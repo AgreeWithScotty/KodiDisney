@@ -1,0 +1,254 @@
+# -*- coding: utf-8 -*-
+"""WindowXML for Smooth Disney+. Layout follows the Smooth-Dis TV mockups."""
+
+import os
+
+import xbmc
+import xbmcaddon
+import xbmcgui
+
+from resources.lib.disney import DisneyError
+from resources.lib.plugin import _sign_in as sign_in
+from resources.lib.plugin import play_now
+
+MENU = (
+    (111, "For You"),
+    (112, "Disney+"),
+    (113, "Hulu"),
+    (114, "ESPN"),
+    (115, "Watchlist"),
+    (116, "Continue Watching"),
+)
+HOME_BUTTONS = (231, 232, 233, 234, 235, 236)
+HOME_ART = (221, 222, 223, 224, 225, 226)
+SEARCH_BUTTONS = (410, 411, 412, 413, 414, 415)
+BRANDS = (510, 511, 512, 513, 514, 515)
+VIEWS = {
+    "signin": 100,
+    "menu": 110,
+    "home": 200,
+    "details": 300,
+    "search": 400,
+    "brands": 500,
+}
+FOCUS = {"signin": 102, "menu": 111, "home": 205, "details": 306, "search": 410, "brands": 510}
+
+
+def open_home(client, showcase=False):
+    addon = xbmcaddon.Addon()
+    window = SmoothWindow("SmoothHome.xml", addon.getAddonInfo("path"), "Default", "1080i")
+    window.client = client
+    window.showcase = showcase
+    window.doModal()
+    del window
+
+
+class SmoothWindow(xbmcgui.WindowXML):
+    def __init__(self, *args, **kwargs):
+        self.client = None
+        self.showcase = False
+        self.view = "menu"
+        self.exit_armed = False
+        self.hero = None
+        self.results = []
+
+    def onInit(self):
+        self._mock = _showcase_titles() if self.showcase else []
+        if self.showcase:
+            self._apply_hero(self._mock[0], art=_mock_art("hero"))
+            self._fill_home(self._mock)
+            self._fill_search(self._mock)
+            self._show("menu")
+            self._capture()
+            return
+        if self.client and self.client.load_session():
+            self._show("menu")
+        else:
+            self._show("signin")
+
+    def onClick(self, control_id):
+        self.exit_armed = False
+        if control_id == 102:
+            if sign_in(self.client):
+                self._show("menu")
+            return
+        if control_id == 111:
+            self._open_home()
+        elif control_id == 112:
+            self._show("brands")
+        elif control_id in (113, 114, 115, 116):
+            self._note("That section is not in this Kodi build.")
+        elif control_id in (134, 205, 306):
+            self._play_hero()
+        elif control_id in HOME_BUTTONS or control_id in SEARCH_BUTTONS:
+            self._open_result(_button_index(control_id))
+        elif control_id in BRANDS:
+            label = self.getControl(control_id).getLabel()
+            self._search(label)
+
+    def onAction(self, action):
+        action_id = action.getId()
+        if action_id in (9, 10, 92):
+            self._back()
+            return
+        if self.view == "menu":
+            focus = self.getFocusId()
+            if focus in dict(MENU):
+                self._move_mark(119, focus)
+        self.exit_armed = False
+
+    def _back(self):
+        if self.view != "menu" and self.view != "signin":
+            self._show("menu" if self.client and self.client.load_session() else "signin")
+            return
+        if not self.exit_armed:
+            self.exit_armed = True
+            self._note("Press Back again to exit")
+            return
+        self.close()
+
+    def _show(self, name):
+        self.view = name
+        self.setProperty("SmoothView", name)
+        try:
+            self.setFocusId(FOCUS[name])
+        except RuntimeError:
+            pass
+
+    def _note(self, text):
+        try:
+            self.getControl(118).setLabel(text)
+        except RuntimeError:
+            pass
+
+    def _apply_hero(self, item, art=""):
+        self.hero = item
+        title = item.get("title") or ""
+        meta = item.get("plot") or ""
+        for control_id in (132, 203, 303):
+            self.getControl(control_id).setLabel(title)
+        self.getControl(133).setLabel(meta[:80])
+        self.getControl(204).setLabel(meta[:80])
+        self.getControl(305).setLabel(meta[:80])
+        self.getControl(304).setText(meta)
+        image = art or item.get("art") or ""
+        if image:
+            for control_id in (130, 201, 301, 501):
+                self.getControl(control_id).setImage(image, False)
+
+    def _fill_home(self, items):
+        self.results = list(items)
+        for index, control_id in enumerate(HOME_BUTTONS):
+            label = items[index]["title"] if index < len(items) else ""
+            self.getControl(control_id).setLabel(label)
+            self.getControl(control_id).setVisible(bool(label))
+        self.getControl(206).setLabel("Drama")
+
+    def _fill_search(self, items):
+        self.results = list(items)
+        for index, control_id in enumerate(SEARCH_BUTTONS):
+            label = items[index]["title"] if index < len(items) else ""
+            self.getControl(control_id).setLabel(label)
+            self.getControl(control_id).setVisible(bool(label))
+
+    def _open_home(self):
+        items = self._mock if self.showcase else _safe_rows(lambda: _home_titles(self.client))
+        if not items:
+            self._note("Disney+ did not return a rail.")
+            return
+        self._apply_hero(items[0])
+        self._fill_home(items[1:7] or items[:6])
+        self._show("home")
+
+    def _open_result(self, index):
+        if index < 0 or index >= len(self.results):
+            if self.view == "search":
+                self._search("")
+            return
+        item = self.results[index]
+        self._apply_hero(item)
+        self._show("details")
+
+    def _search(self, text):
+        if not text and not self.showcase:
+            text = xbmcgui.Dialog().input("Search Disney+")
+        if self.showcase:
+            self._fill_search(self._mock)
+            self._show("search")
+            return
+        if not text:
+            return
+        items = _safe_rows(lambda: self.client.search(text))
+        self._fill_search(items)
+        self._show("search")
+
+    def _play_hero(self):
+        if self.showcase or not self.hero:
+            return
+        resource = self.hero.get("resource_id") or ""
+        if not resource:
+            self._note("This title has no play action.")
+            return
+        play_now(self.client, resource)
+
+    def _move_mark(self, mark_id, button_id):
+        button = self.getControl(button_id)
+        mark = self.getControl(mark_id)
+        mark.setPosition(button.getX() - 16, button.getY() + 14)
+
+    def _capture(self):
+        folder = os.environ.get("KODIDISNEY_SHOTS", "/tmp/kodidisney-shots")
+        try:
+            os.makedirs(folder)
+        except OSError:
+            pass
+        for view, name in (("menu", "main-menu"), ("home", "home"), ("details", "details"), ("search", "search")):
+            self._show(view)
+            xbmc.sleep(600)
+            xbmc.executebuiltin("TakeScreenshot(%s/%s.png,false)" % (folder, name))
+            xbmc.sleep(800)
+        xbmc.executebuiltin("Quit")
+
+
+def _home_titles(client):
+    rails = client.home_rails()
+    if not rails:
+        return []
+    return client.rail(rails[0]["set_id"])
+
+
+def _safe_rows(fn):
+    try:
+        return fn() or []
+    except DisneyError as error:
+        xbmc.log(error.log_line(), xbmc.LOGERROR)
+        return []
+
+
+def _button_index(control_id):
+    if control_id in HOME_BUTTONS:
+        return HOME_BUTTONS.index(control_id)
+    if control_id in SEARCH_BUTTONS:
+        return SEARCH_BUTTONS.index(control_id)
+    return -1
+
+
+def _showcase_titles():
+    names = (
+        "Silver Orchard",
+        "The Hollows",
+        "Black Harbor",
+        "Long Nights",
+        "Fading Light",
+        "Salt & Silence",
+    )
+    return [{"title": name, "plot": "Drama", "art": _mock_art("home")} for name in names]
+
+
+def _mock_art(kind):
+    root = os.environ.get("KODIDISNEY_MOCKUPS", "")
+    path = os.path.join(root, kind + ".jpg")
+    if root and os.path.isfile(path):
+        return path
+    return ""
+
