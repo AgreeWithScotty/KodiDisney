@@ -1,3 +1,10 @@
+0.2.1
+- Paint titles in Noto Serif Display, the OFL face registered with the window.
+- Show provider poster art on the side tiles, with a placeholder when art is missing.
+- Details use the coral play circle, genre chips, credits, and trailer when returned.
+- Draw a continue-watching progress arc from provider progress.
+- D-pad order follows the TV navigation contract, including Back to the previous screen.
+
 0.2.0
 - Open the Smooth Disney+ window: menu, home, arc, details, search, and sign-in.
 - Use the Smooth Disney+ wordmark for the icon and fanart.

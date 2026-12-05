@@ -323,6 +323,7 @@ def main():
     print(" session_file_keys", sorted(json.loads(open(os.path.join(profile, "session.json"), encoding="utf-8").read())))
     otp_redeem_shape()
     home_request_matches_android()
+    catalog_fields_follow_the_android_map()
     http_error_is_visible()
 
 
@@ -499,6 +500,50 @@ def home_request_matches_android():
     print(" authorization", deep["headers"]["Authorization"].split(" ", 1)[0], "access-profile")
     print(" version", deep["headers"]["X-Application-Version"])
     print(" refreshed_before_deeplink", names[0] == "refreshToken")
+
+
+def catalog_fields_follow_the_android_map():
+    from resources.lib.disney import titles
+
+    page = {
+        "containers": [
+            {
+                "type": "movie",
+                "visuals": {
+                    "title": "Encanto",
+                    "description": {"brief": "A family story"},
+                    "artwork": {"hero": "https://images.example.test/hero.jpg", "tile": "https://images.example.test/tile.jpg"},
+                    "metastringParts": {
+                        "genres": {"values": ["Drama", "Music"]},
+                        "ratingInfo": {"rating": {"text": "PG"}},
+                        "releaseYearRange": {"startYear": 2021},
+                        "runtime": {"runtimeMs": 6120000},
+                    },
+                    "badges": {"slot2": {"brief": "NEW MOVIE"}},
+                    "serviceAttribution": {"ttsText": "Disney+"},
+                    "director": "Byron Howard",
+                },
+                "actions": [
+                    {"type": "playback", "resourceId": "res-1"},
+                    {"type": "trailer", "resourceId": "trail-1"},
+                    {"type": "modifySaves"},
+                ],
+                "progress": {"progressPercentage": 42},
+            }
+        ]
+    }
+    row = titles(page)[0]
+    assert row["poster"] == "https://images.example.test/tile.jpg"
+    assert row["genres"] == ["Drama", "Music"]
+    assert row["credits"] == "Directed by Byron Howard"
+    assert row["badge"] == "NEW MOVIE"
+    assert row["service"] == "Disney+"
+    assert row["trailer_id"] == "trail-1"
+    assert row["watchlist"] is True
+    assert row["progress"] == 42
+    assert "PG" in row["meta"] and "2021" in row["meta"]
+    print("== catalog fields ==")
+    print(" genres", ",".join(row["genres"]), "progress", row["progress"])
 
 
 def http_error_is_visible():

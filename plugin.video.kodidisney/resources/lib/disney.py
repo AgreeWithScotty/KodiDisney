@@ -628,7 +628,113 @@ def _plot(node):
 
 
 def _artwork(node):
-    return _first_https((node.get("visuals") or {}).get("artwork"))
+    return _art_urls(node)[0] if _art_urls(node) else ""
+
+
+def _poster(node):
+    urls = _art_urls(node)
+    return urls[1] if len(urls) > 1 else (urls[0] if urls else "")
+
+
+def _art_urls(node):
+    urls = []
+
+    def walk(value):
+        if isinstance(value, str) and value.startswith("https://") and value not in urls:
+            urls.append(value)
+        elif isinstance(value, dict):
+            for child in value.values():
+                walk(child)
+        elif isinstance(value, list):
+            for child in value:
+                walk(child)
+
+    walk((node.get("visuals") or {}).get("artwork"))
+    return urls
+
+
+def _genres(node):
+    meta = ((node.get("visuals") or {}).get("metastringParts") or {})
+    values = (meta.get("genres") or {}).get("values") or []
+    if not isinstance(values, list):
+        return []
+    return [item.strip() for item in values if isinstance(item, str) and item.strip()][:4]
+
+
+def _credits(node):
+    visuals = node.get("visuals") or {}
+    lines = []
+    for key, prefix in (("director", "Directed by "), ("creator", "Created by "), ("cast", "With ")):
+        text = _text_value(visuals.get(key))
+        if text:
+            lines.append(prefix + text)
+    return "\n".join(lines)
+
+
+def _badge(node):
+    badges = (node.get("visuals") or {}).get("badges") or {}
+    if not isinstance(badges, dict):
+        return ""
+    for key in ("slot2", "slot1"):
+        slot = badges.get(key) or {}
+        if isinstance(slot, dict):
+            text = _text_value(slot.get("brief") or slot.get("full") or slot.get("displayText") or "")
+            if text:
+                return text
+    return ""
+
+
+def _service(node):
+    visuals = node.get("visuals") or {}
+    service = visuals.get("serviceAttribution") or {}
+    if isinstance(service, dict):
+        return _text_value(service.get("ttsText") or service.get("slug") or "")
+    return ""
+
+
+def _meta_line(node):
+    meta = ((node.get("visuals") or {}).get("metastringParts") or {})
+    bits = []
+    rating = ((meta.get("ratingInfo") or {}).get("rating") or {})
+    rating_text = _text_value(rating.get("text") if isinstance(rating, dict) else "")
+    if rating_text:
+        bits.append(rating_text)
+    year = (meta.get("releaseYearRange") or {}).get("startYear")
+    if year:
+        bits.append(str(year))
+    runtime = (meta.get("runtime") or {}).get("runtimeMs")
+    if isinstance(runtime, (int, float)) and runtime > 0:
+        minutes = int(runtime / 60000)
+        hours, mins = divmod(minutes, 60)
+        bits.append("%dh %dm" % (hours, mins) if hours else "%dm" % mins)
+    return "  ·  ".join(bits)
+
+
+def _progress(node):
+    progress = node.get("progress") or {}
+    if not isinstance(progress, dict):
+        return None
+    value = progress.get("progressPercentage")
+    if isinstance(value, (int, float)) and 0 <= value <= 100:
+        return float(value)
+    return None
+
+
+def _trailer(node):
+    actions = node.get("actions") if isinstance(node, dict) else None
+    if not isinstance(actions, list):
+        return ""
+    for action in actions:
+        if isinstance(action, dict) and action.get("type") == "trailer" and action.get("resourceId"):
+            return action["resourceId"]
+    return ""
+
+
+def _watchlist(node):
+    actions = node.get("actions") if isinstance(node, dict) else None
+    if not isinstance(actions, list):
+        return False
+    return any(isinstance(action, dict) and action.get("type") in ("modifySaves", "watchlist") for action in actions)
 
 
 def _first_https(value):
@@ -694,6 +800,15 @@ def _walk(node, found, want, depth):
                     "title": title,
                     "plot": _plot(node),
                     "art": _artwork(node),
+                    "poster": _poster(node),
+                    "meta": _meta_line(node),
+                    "genres": _genres(node),
+                    "credits": _credits(node),
+                    "badge": _badge(node),
+                    "service": _service(node),
+                    "trailer_id": _trailer(node),
+                    "watchlist": _watchlist(node),
+                    "progress": _progress(node),
                     "resource_id": resource,
                     "page_id": page_id,
                 }

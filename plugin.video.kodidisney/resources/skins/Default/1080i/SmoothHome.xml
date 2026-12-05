@@ -105,10 +105,18 @@
         <top>690</top>
         <width>1000</width>
         <height>90</height>
-        <font>font_MainMenu</font>
+        <font>DisneyTitle</font>
         <textcolor>FFF2EDE2</textcolor>
         <align>center</align>
         <label></label>
+      </control>
+      <control type="image" id="152">
+        <left>460</left>
+        <top>690</top>
+        <width>1000</width>
+        <height>90</height>
+        <aspectratio>keep</aspectratio>
+        <texture></texture>
       </control>
       <control type="label" id="133">
         <left>460</left>
@@ -127,6 +135,9 @@
         <height>100</height>
         <label> </label>
         <font>font12</font>
+        <onright>111</onright>
+        <onup>116</onup>
+        <ondown>111</ondown>
         <texturefocus>play.png</texturefocus>
         <texturenofocus>play.png</texturenofocus>
       </control>
@@ -140,6 +151,9 @@
         <focusedcolor>FFF2EDE2</focusedcolor>
         <align>left</align>
         <textoffsetx>18</textoffsetx>
+        <onup>116</onup>
+        <ondown>112</ondown>
+        <onleft>134</onleft>
         <texturefocus>-</texturefocus>
         <texturenofocus>-</texturenofocus>
         <label>For You</label>
@@ -154,6 +168,9 @@
         <focusedcolor>FFF2EDE2</focusedcolor>
         <align>left</align>
         <textoffsetx>18</textoffsetx>
+        <onup>111</onup>
+        <ondown>113</ondown>
+        <onleft>134</onleft>
         <texturefocus>-</texturefocus>
         <texturenofocus>-</texturenofocus>
         <label>Disney+</label>
@@ -168,6 +185,9 @@
         <focusedcolor>FFF2EDE2</focusedcolor>
         <align>left</align>
         <textoffsetx>18</textoffsetx>
+        <onup>112</onup>
+        <ondown>114</ondown>
+        <onleft>134</onleft>
         <texturefocus>-</texturefocus>
         <texturenofocus>-</texturenofocus>
         <label>Hulu</label>
@@ -182,6 +202,9 @@
         <focusedcolor>FFF2EDE2</focusedcolor>
         <align>left</align>
         <textoffsetx>18</textoffsetx>
+        <onup>113</onup>
+        <ondown>115</ondown>
+        <onleft>134</onleft>
         <texturefocus>-</texturefocus>
         <texturenofocus>-</texturenofocus>
         <label>ESPN</label>
@@ -196,6 +219,9 @@
         <focusedcolor>FFF2EDE2</focusedcolor>
         <align>left</align>
         <textoffsetx>18</textoffsetx>
+        <onup>114</onup>
+        <ondown>116</ondown>
+        <onleft>134</onleft>
         <texturefocus>-</texturefocus>
         <texturenofocus>-</texturenofocus>
         <label>Watchlist</label>
@@ -210,6 +236,9 @@
         <focusedcolor>FFF2EDE2</focusedcolor>
         <align>left</align>
         <textoffsetx>18</textoffsetx>
+        <onup>115</onup>
+        <ondown>111</ondown>
+        <onleft>134</onleft>
         <texturefocus>-</texturefocus>
         <texturenofocus>-</texturenofocus>
         <label>Continue Watching</label>
@@ -290,6 +319,9 @@
         <textcolor>FFF2EDE2</textcolor>
         <focusedcolor>FFF16059</focusedcolor>
         <align>center</align>
+        <onup>233</onup>
+        <ondown>232</ondown>
+        <onright>205</onright>
         <texturefocus>-</texturefocus>
         <texturenofocus>-</texturenofocus>
         <label></label>
@@ -303,6 +335,9 @@
         <textcolor>FFF2EDE2</textcolor>
         <focusedcolor>FFF16059</focusedcolor>
         <align>center</align>
+        <onup>231</onup>
+        <ondown>233</ondown>
+        <onright>205</onright>
         <texturefocus>-</texturefocus>
         <texturenofocus>-</texturenofocus>
         <label></label>
@@ -316,6 +351,9 @@
         <textcolor>FFF2EDE2</textcolor>
         <focusedcolor>FFF16059</focusedcolor>
         <align>center</align>
+        <onup>232</onup>
+        <ondown>231</ondown>
+        <onright>205</onright>
         <texturefocus>-</texturefocus>
         <texturenofocus>-</texturenofocus>
         <label></label>
@@ -329,6 +367,9 @@
         <textcolor>FFF2EDE2</textcolor>
         <focusedcolor>FFF16059</focusedcolor>
         <align>center</align>
+        <onup>236</onup>
+        <ondown>235</ondown>
+        <onleft>205</onleft>
         <texturefocus>-</texturefocus>
         <texturenofocus>-</texturenofocus>
         <label></label>
@@ -342,6 +383,9 @@
         <textcolor>FFF2EDE2</textcolor>
         <focusedcolor>FFF16059</focusedcolor>
         <align>center</align>
+        <onup>234</onup>
+        <ondown>236</ondown>
+        <onleft>205</onleft>
         <texturefocus>-</texturefocus>
         <texturenofocus>-</texturenofocus>
         <label></label>
@@ -355,6 +399,9 @@
         <textcolor>FFF2EDE2</textcolor>
         <focusedcolor>FFF16059</focusedcolor>
         <align>center</align>
+        <onup>235</onup>
+        <ondown>234</ondown>
+        <onleft>205</onleft>
         <texturefocus>-</texturefocus>
         <texturenofocus>-</texturenofocus>
         <label></label>
@@ -379,10 +426,26 @@
         <top>730</top>
         <width>1200</width>
         <height>80</height>
-        <font>font_MainMenu</font>
+        <font>DisneyTitle</font>
         <textcolor>FFF2EDE2</textcolor>
         <align>center</align>
         <label></label>
+      </control>
+      <control type="image" id="253">
+        <left>360</left>
+        <top>730</top>
+        <width>1200</width>
+        <height>80</height>
+        <aspectratio>keep</aspectratio>
+        <texture></texture>
+      </control>
+      <control type="image" id="259">
+        <left>620</left>
+        <top>40</top>
+        <width>680</width>
+        <height>680</height>
+        <aspectratio>stretch</aspectratio>
+        <texture></texture>
       </control>
       <control type="label" id="204">
         <left>360</left>
@@ -401,6 +464,10 @@
         <height>100</height>
         <label> </label>
         <font>font12</font>
+        <onleft>231</onleft>
+        <onright>234</onright>
+        <onup>233</onup>
+        <ondown>206</ondown>
         <texturefocus>play.png</texturefocus>
         <texturenofocus>play.png</texturenofocus>
       </control>
@@ -442,16 +509,24 @@
         <top>140</top>
         <width>1040</width>
         <height>100</height>
-        <font>font_MainMenu</font>
+        <font>DisneyTitle</font>
         <textcolor>FFF2EDE2</textcolor>
         <align>left</align>
         <label></label>
+      </control>
+      <control type="image" id="353">
+        <left>780</left>
+        <top>140</top>
+        <width>1040</width>
+        <height>100</height>
+        <aspectratio align="left">keep</aspectratio>
+        <texture></texture>
       </control>
       <control type="textbox" id="304">
         <left>780</left>
         <top>260</top>
         <width>1000</width>
-        <height>220</height>
+        <height>170</height>
         <font>font13</font>
         <textcolor>FFF2EDE2</textcolor>
         <label></label>
@@ -466,18 +541,163 @@
         <align>left</align>
         <label></label>
       </control>
+      <control type="image" id="309">
+        <left>80</left>
+        <top>180</top>
+        <width>640</width>
+        <height>640</height>
+        <aspectratio>stretch</aspectratio>
+        <texture></texture>
+      </control>
+      <control type="label" id="310">
+        <left>780</left>
+        <top>448</top>
+        <width>400</width>
+        <height>36</height>
+        <font>font12</font>
+        <textcolor>FFF2EDE2</textcolor>
+        <align>left</align>
+        <label></label>
+      </control>
+      <control type="button" id="311">
+        <left>780</left>
+        <top>540</top>
+        <width>180</width>
+        <height>48</height>
+        <font>font12</font>
+        <textcolor>FFA6A6A1</textcolor>
+        <focusedcolor>FFF16059</focusedcolor>
+        <align>left</align>
+        <onleft>306</onleft>
+        <onright>312</onright>
+        <onup>306</onup>
+        <texturefocus>-</texturefocus>
+        <texturenofocus>-</texturenofocus>
+        <label></label>
+      </control>
+      <control type="button" id="312">
+        <left>970</left>
+        <top>540</top>
+        <width>180</width>
+        <height>48</height>
+        <font>font12</font>
+        <textcolor>FFA6A6A1</textcolor>
+        <focusedcolor>FFF16059</focusedcolor>
+        <align>left</align>
+        <onleft>311</onleft>
+        <onright>313</onright>
+        <onup>306</onup>
+        <texturefocus>-</texturefocus>
+        <texturenofocus>-</texturenofocus>
+        <label></label>
+      </control>
+      <control type="button" id="313">
+        <left>1160</left>
+        <top>540</top>
+        <width>180</width>
+        <height>48</height>
+        <font>font12</font>
+        <textcolor>FFA6A6A1</textcolor>
+        <focusedcolor>FFF16059</focusedcolor>
+        <align>left</align>
+        <onleft>312</onleft>
+        <onright>314</onright>
+        <onup>306</onup>
+        <texturefocus>-</texturefocus>
+        <texturenofocus>-</texturenofocus>
+        <label></label>
+      </control>
+      <control type="button" id="314">
+        <left>1350</left>
+        <top>540</top>
+        <width>180</width>
+        <height>48</height>
+        <font>font12</font>
+        <textcolor>FFA6A6A1</textcolor>
+        <focusedcolor>FFF16059</focusedcolor>
+        <align>left</align>
+        <onleft>313</onleft>
+        <onup>306</onup>
+        <texturefocus>-</texturefocus>
+        <texturenofocus>-</texturenofocus>
+        <label></label>
+      </control>
+      <control type="label" id="317">
+        <left>780</left>
+        <top>600</top>
+        <width>1000</width>
+        <height>70</height>
+        <font>font12</font>
+        <textcolor>FFF2EDE2</textcolor>
+        <align>left</align>
+        <label></label>
+      </control>
       <control type="button" id="306">
         <left>780</left>
-        <top>580</top>
+        <top>690</top>
+        <width>100</width>
+        <height>100</height>
+        <label></label>
+        <font>font12</font>
+        <onright>308</onright>
+        <onup>311</onup>
+        <ondown>311</ondown>
+        <texturefocus>play.png</texturefocus>
+        <texturenofocus>play.png</texturenofocus>
+      </control>
+      <control type="button" id="316">
+        <left>890</left>
+        <top>710</top>
+        <width>140</width>
+        <height>64</height>
+        <font>font37</font>
+        <textcolor>FFF2EDE2</textcolor>
+        <focusedcolor>FFF16059</focusedcolor>
+        <align>left</align>
+        <onleft>306</onleft>
+        <onright>308</onright>
+        <texturefocus>-</texturefocus>
+        <texturenofocus>-</texturenofocus>
+        <label>Play</label>
+      </control>
+      <control type="button" id="308">
+        <left>1060</left>
+        <top>710</top>
         <width>220</width>
         <height>64</height>
         <font>font37</font>
         <textcolor>FFF2EDE2</textcolor>
         <focusedcolor>FFF16059</focusedcolor>
         <align>center</align>
+        <onleft>316</onleft>
+        <onright>318</onright>
         <texturefocus>-</texturefocus>
         <texturenofocus>-</texturenofocus>
-        <label>Play</label>
+        <label>Trailer</label>
+      </control>
+      <control type="button" id="318">
+        <left>1300</left>
+        <top>710</top>
+        <width>260</width>
+        <height>64</height>
+        <font>font37</font>
+        <textcolor>FFF2EDE2</textcolor>
+        <focusedcolor>FFF16059</focusedcolor>
+        <align>center</align>
+        <onleft>308</onleft>
+        <texturefocus>-</texturefocus>
+        <texturenofocus>-</texturenofocus>
+        <label>Watchlist</label>
+      </control>
+      <control type="label" id="319">
+        <left>780</left>
+        <top>830</top>
+        <width>1000</width>
+        <height>36</height>
+        <font>font12</font>
+        <textcolor>FFF16059</textcolor>
+        <align>left</align>
+        <label></label>
       </control>
     </control>
 
@@ -490,17 +710,17 @@
       <control type="image" id="401">
         <left>80</left>
         <top>40</top>
-        <width>520</width>
-        <height>120</height>
+        <width>640</width>
+        <height>160</height>
         <texture>wordmark.jpg</texture>
-        <aspectratio>keep</aspectratio>
+        <aspectratio align="left" aligny="center">keep</aspectratio>
       </control>
       <control type="label" id="402">
         <left>120</left>
         <top>180</top>
         <width>800</width>
         <height>70</height>
-        <font>font_MainMenu</font>
+        <font>DisneyTitle</font>
         <textcolor>FFF2EDE2</textcolor>
         <align>left</align>
         <label>Search</label>
