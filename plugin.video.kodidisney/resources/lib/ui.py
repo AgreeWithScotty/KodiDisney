@@ -10,7 +10,7 @@ import xbmcgui
 from resources.lib.disney import DisneyError
 from resources.lib.plugin import _sign_in as sign_in
 from resources.lib.plugin import play_now
-from resources.lib.serif import render_title, write_arc
+from resources.lib.serif import render_title
 
 MENU = (
     (111, "For You"),
@@ -127,8 +127,14 @@ class SmoothWindow(xbmcgui.WindowXML):
             self.setFocusId(FOCUS[name])
         except RuntimeError:
             pass
+        self._layout(name)
         if name == "menu":
             self._move_mark(119, FOCUS["menu"])
+        if name == "search":
+            try:
+                self.getControl(402).setLabel("Search for a movie or show")
+            except RuntimeError:
+                pass
 
     def _note(self, text):
         try:
@@ -141,27 +147,36 @@ class SmoothWindow(xbmcgui.WindowXML):
         title = item.get("title") or ""
         meta = item.get("meta") or ""
         plot = item.get("plot") or ""
-        self._paint(title, 152, 132, 1000, 90, 72)
-        self._paint(title, 253, 203, 1200, 80, 72)
-        self._paint(title, 353, 303, 1040, 100, 78)
-        self.getControl(133).setLabel(meta)
-        self.getControl(204).setLabel(meta)
-        self.getControl(305).setLabel(meta)
-        self.getControl(304).setText(plot)
-        self.getControl(206).setLabel("  ·  ".join(item.get("genres") or []))
-        self.getControl(310).setLabel(item.get("badge") or "")
+        self._paint(title, 253, 203, 724, 160, 68)
+        self._paint(title, 353, 303, 900, 158, 106)
+        home_meta = "  ·  ".join(part.strip() for part in meta.split("·") if part.strip())
+        parts = [part.strip() for part in home_meta.split("  ·  ") if part.strip()]
+        self.getControl(204).setLabel("  ·  ".join(parts[:3]))
+        self.getControl(305).setLabel(item.get("detail_meta") or home_meta)
+        self.getControl(304).setText(item.get("synopsis") or plot)
+        try:
+            self.getControl(321).setLabel("")
+            self.getControl(321).setVisible(False)
+        except RuntimeError:
+            pass
+        self.getControl(206).setLabel("")
+        badge = (item.get("badge") or "").upper()
+        self.getControl(310).setLabel(badge)
+        self.getControl(310).setVisible(bool(badge))
         self.getControl(317).setLabel(item.get("credits") or "")
         self.getControl(319).setLabel(item.get("service") or "")
-        genres = list(item.get("genres") or [])
-        for index, control_id in enumerate(GENRES):
-            label = genres[index] if index < len(genres) else ""
-            self.getControl(control_id).setLabel(label)
-            self.getControl(control_id).setVisible(bool(label))
+        genres = "   ·   ".join(item.get("genres") or [])
+        self.getControl(311).setLabel(genres)
+        self.getControl(311).setVisible(bool(genres))
+        for control_id in (312, 313, 314):
+            self.getControl(control_id).setVisible(False)
         trailer = bool(item.get("trailer_id"))
         self.getControl(308).setVisible(trailer)
         self.getControl(318).setVisible(bool(item.get("watchlist")))
-        self._show_arc(259, item.get("progress"))
-        self._show_arc(309, item.get("progress"))
+        resume = isinstance(item.get("progress"), (int, float)) and 0 < item.get("progress") < 100
+        self.getControl(306).setLabel("Resume" if resume else "Play")
+        self.getControl(308).setLabel("Trailer")
+        self.getControl(318).setLabel("Watchlist")
         image = art or item.get("art") or ""
         if image:
             for control_id in (130, 201, 301, 501):
@@ -252,20 +267,65 @@ class SmoothWindow(xbmcgui.WindowXML):
         else:
             label.setLabel(text or "")
 
-    def _show_arc(self, control_id, percent):
-        control = self.getControl(control_id)
-        if not isinstance(percent, (int, float)) or percent <= 0:
-            control.setVisible(False)
-            return
-        folder = os.environ.get("KODIDISNEY_SHOTS", "/tmp/kodidisney-shots")
+    def _hide(self, control_id):
         try:
-            os.makedirs(folder)
-        except OSError:
+            self.getControl(control_id).setVisible(False)
+        except RuntimeError:
             pass
-        dest = os.path.join(folder, "arc-%s.png" % control_id)
-        if write_arc(dest, percent, 320):
-            control.setImage(dest, False)
-            control.setVisible(True)
+
+    def _place(self, control_id, x, y, width, height):
+        try:
+            control = self.getControl(control_id)
+        except RuntimeError:
+            return
+        control.setPosition(int(x), int(y))
+        control.setWidth(int(width))
+        control.setHeight(int(height))
+
+    def _layout(self, name):
+        """Positions follow TvUi's 960x540 stage, doubled for 1920x1080."""
+        if name == "menu":
+            for control_id in MENU_ART:
+                self._hide(control_id)
+            self._place(130, 480, 108, 860, 860)
+            self._place(131, 480, 108, 860, 860)
+            self._hide(134)
+            self._hide(152)
+            self._hide(132)
+            for index, (control_id, _label) in enumerate(MENU):
+                self._place(control_id, 1448, 300 + index * 78, 438, 76)
+        elif name == "home":
+            for control_id in HOME_ART:
+                self._hide(control_id)
+            self._place(201, 560, 40, 1000, 1000)
+            self._place(202, 560, 40, 1000, 1000)
+            self._place(253, 698, 640, 724, 160)
+            self._place(203, 698, 640, 724, 160)
+            self._place(204, 730, 820, 660, 48)
+            self._hide(205)
+            for index, control_id in enumerate(HOME_BUTTONS):
+                self._place(control_id, 66, 130 + index * 100, 300, 64)
+        elif name == "details":
+            self._place(301, 36, 140, 840, 840)
+            self._place(302, 36, 140, 840, 840)
+            self._place(353, 960, 120, 900, 158)
+            self._place(303, 960, 120, 900, 158)
+            self._place(304, 960, 300, 880, 180)
+            self._place(305, 960, 500, 880, 40)
+            self._place(310, 960, 548, 420, 40)
+            self._place(311, 960, 608, 880, 44)
+            for control_id in (312, 313, 314):
+                self._hide(control_id)
+            self._place(317, 960, 670, 880, 80)
+            self._place(306, 960, 860, 240, 72)
+            self._place(308, 1220, 860, 250, 72)
+            self._place(318, 1490, 860, 280, 72)
+            self._place(319, 960, 960, 880, 36)
+        elif name == "brands":
+            # genreGuide() is moveTo(220,356) quadTo(480,500,740,356), doubled.
+            slots = ((411, 743), (654, 812), (898, 849), (1141, 853), (1384, 825), (1627, 763))
+            for control_id, (x, y) in zip(BRANDS, slots):
+                self._place(control_id, x, y, 220, 48)
 
     def _play_hero(self):
         if self.showcase or not self.hero:
@@ -279,7 +339,9 @@ class SmoothWindow(xbmcgui.WindowXML):
     def _move_mark(self, mark_id, button_id):
         button = self.getControl(button_id)
         mark = self.getControl(mark_id)
-        mark.setPosition(button.getX() - 16, button.getY() + 14)
+        mark.setPosition(button.getX() + 2, button.getY() + 18)
+        mark.setWidth(6)
+        mark.setHeight(max(24, button.getHeight() - 36))
 
     def _capture(self):
         folder = os.environ.get("KODIDISNEY_SHOTS", "/tmp/kodidisney-shots")
@@ -300,7 +362,12 @@ class SmoothWindow(xbmcgui.WindowXML):
         continued = dict(self._mock[0])
         continued["progress"] = 42
         self._apply_hero(continued, art=_mock_art("hero"))
-        self._show("details")
+        self._fill_home(self._mock[1:])
+        self._show("home")
+        self.getControl(205).setVisible(True)
+        self._place(205, 1606, 862, 288, 72)
+        self.getControl(205).setLabel("Resume")
+        self.getControl(206).setLabel("18 min left")
         xbmc.sleep(700)
         xbmc.executebuiltin("TakeScreenshot(%s/continue.png,false)" % folder)
         xbmc.sleep(900)
@@ -348,7 +415,14 @@ def _showcase_titles():
             {
                 "title": name,
                 "plot": "A quiet town discovers an orchard that only blooms after midnight." if hero else "",
+                "tagline": "A quiet town discovers an orchard that only blooms after midnight." if hero else "",
+                "synopsis": (
+                    "In the stillness of night, Silver Orchard reveals more than its blossoms. "
+                    "As whispers spread and long-buried secrets surface, the townspeople must decide "
+                    "what they're willing to lose in exchange for the truth."
+                ) if hero else "",
                 "meta": "Hulu  ·  2025  ·  TV-MA  ·  1h 42m" if hero else "",
+                "detail_meta": "TV-MA  ·  2025  ·  1h 42m  ·  HD  ·  5.1  ·  CC" if hero else "",
                 "genres": ["Drama", "Mystery", "Thriller", "Small Town"] if hero else [],
                 "credits": "Directed by Mara Ellison\nWith Lena Cho, Marcus Vale" if hero else "",
                 "badge": "NEW MOVIE" if hero else "",

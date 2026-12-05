@@ -511,13 +511,14 @@ def catalog_fields_follow_the_android_map():
                 "type": "movie",
                 "visuals": {
                     "title": "Encanto",
-                    "description": {"brief": "A family story"},
+                    "description": {"brief": "A family story", "full": "A longer telling of the family story."},
                     "artwork": {"hero": "https://images.example.test/hero.jpg", "tile": "https://images.example.test/tile.jpg"},
                     "metastringParts": {
                         "genres": {"values": ["Drama", "Music"]},
                         "ratingInfo": {"rating": {"text": "PG"}},
                         "releaseYearRange": {"startYear": 2021},
                         "runtime": {"runtimeMs": 6120000},
+                        "audioVisual": {"flags": ["HD", "5.1"]},
                     },
                     "badges": {"slot2": {"brief": "NEW MOVIE"}},
                     "serviceAttribution": {"ttsText": "Disney+"},
@@ -541,7 +542,9 @@ def catalog_fields_follow_the_android_map():
     assert row["trailer_id"] == "trail-1"
     assert row["watchlist"] is True
     assert row["progress"] == 42
-    assert "PG" in row["meta"] and "2021" in row["meta"]
+    assert row["meta"] == "PG  ·  2021  ·  1h 42m  ·  HD  ·  5.1"
+    assert row["tagline"] == "A family story"
+    assert row["synopsis"] == "A longer telling of the family story."
     print("== catalog fields ==")
     print(" genres", ",".join(row["genres"]), "progress", row["progress"])
 

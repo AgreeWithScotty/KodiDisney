@@ -624,7 +624,7 @@ def _title(node):
 
 
 def _plot(node):
-    return _text((node.get("visuals") or {}).get("description") or {}, "brief", "medium", "full")
+    return _text((node.get("visuals") or {}).get("description") or {}, "full", "medium", "brief")
 
 
 def _artwork(node):
@@ -707,7 +707,34 @@ def _meta_line(node):
         minutes = int(runtime / 60000)
         hours, mins = divmod(minutes, 60)
         bits.append("%dh %dm" % (hours, mins) if hours else "%dm" % mins)
+    flags = (meta.get("audioVisual") or {}).get("flags") or []
+    if isinstance(flags, list):
+        for flag in flags:
+            if isinstance(flag, str) and flag.strip():
+                bits.append(flag.strip())
+            elif isinstance(flag, dict):
+                text = _text_value(flag.get("text") or flag.get("value") or flag.get("brief") or "")
+                if text:
+                    bits.append(text)
     return "  ·  ".join(bits)
+
+
+def _tagline(node):
+    desc = (node.get("visuals") or {}).get("description") or {}
+    if not isinstance(desc, dict):
+        return ""
+    return _text_value(desc.get("brief"))
+
+
+def _synopsis(node):
+    desc = (node.get("visuals") or {}).get("description") or {}
+    if not isinstance(desc, dict):
+        return ""
+    longer = _text_value(desc.get("full")) or _text_value(desc.get("medium"))
+    brief = _text_value(desc.get("brief"))
+    if longer and longer != brief:
+        return longer
+    return ""
 
 
 def _progress(node):
@@ -798,7 +825,9 @@ def _walk(node, found, want, depth):
             found.append(
                 {
                     "title": title,
-                    "plot": _plot(node),
+                    "plot": _synopsis(node) or _plot(node),
+                    "tagline": _tagline(node),
+                    "synopsis": _synopsis(node),
                     "art": _artwork(node),
                     "poster": _poster(node),
                     "meta": _meta_line(node),

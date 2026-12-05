@@ -1,3 +1,9 @@
+0.2.2
+- Remove the empty image that drew a stray mark under the hero.
+- Place the home title inside the circle and the menu, details, and list where TvUi places them.
+- Keep actions frameless, with a coral focus mark. Play, Trailer, and Watchlist are text.
+- Order details metadata as rating, year, runtime, then picture and audio flags, and show the full synopsis.
+
 0.2.1
 - Paint titles in Noto Serif Display, the OFL face registered with the window.
 - Show provider poster art on the side tiles, with a placeholder when art is missing.
