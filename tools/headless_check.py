@@ -159,6 +159,31 @@ def install_stubs(profile):
 def transport_factory(calls):
     def transport(url, payload, headers):
         calls.append({"url": url, "payload": payload, "authorization": headers.get("Authorization", "")})
+        name = (payload or {}).get("operationName") if isinstance(payload, dict) else ""
+        if name == "AppProfiles":
+            return {
+                "data": {
+                    "me": {
+                        "account": {
+                            "id": "acct",
+                            "activeProfile": {"id": "prof-1"},
+                            "profiles": [
+                                {
+                                    "id": "prof-1",
+                                    "name": "Home",
+                                    "attributes": {"parentalControls": {"isPinProtected": False}},
+                                }
+                            ],
+                        }
+                    }
+                }
+            }
+        if name == "switchProfile":
+            return {
+                "extensions": {
+                    "sdk": {"token": {"accessToken": "test-access-token", "refreshToken": "test-refresh-token"}}
+                }
+            }
         if url.endswith("/deeplink?refId=home&refIdType=deeplinkId&action=browse"):
             return {"data": {"deeplink": {"actions": [{"type": "browse", "pageId": "page-home"}]}}}
         if "/page/page-home" in url:
@@ -283,7 +308,7 @@ def main():
         "https://disney.playback.edge.bamgrid.com/widevine/v1/obtain-license"
         "|Authorization=Bearer test-access-token"
         "&Content-Type=application/octet-stream"
-        "&X-Application-Version=0.1.1|R{SSM}|"
+        "&X-Application-Version=26.6.0+rc5-2026.04.21.0|R{SSM}|"
     )
     if license_value != expected:
         raise SystemExit("license_key mismatch")
@@ -297,6 +322,7 @@ def main():
     print(" playback_url", playback_urls[-1])
     print(" session_file_keys", sorted(json.loads(open(os.path.join(profile, "session.json"), encoding="utf-8").read())))
     otp_redeem_shape()
+    home_request_matches_android()
     http_error_is_visible()
 
 
@@ -322,7 +348,12 @@ def otp_redeem_shape():
         if name == "loginWithActionGrant":
             return {"extensions": {"sdk": {"token": {"accessToken": "access-1", "refreshToken": "refresh-1"}}}}
         if name == "LoginSessionCheck":
-            return {"data": {"me": {"account": {"id": "acct"}, "activeSession": {"isSubscriber": True}}}}
+            return {
+                "data": {"me": {"account": {"id": "acct"}, "activeSession": {"isSubscriber": True}}},
+                "extensions": {
+                    "sdk": {"token": {"accessToken": "access-checked", "refreshToken": "refresh-checked"}}
+                },
+            }
         raise AssertionError(name)
 
     client = Client(profile, transport=transport)
@@ -338,7 +369,7 @@ def otp_redeem_shape():
     assert auth["headers"]["X-BAMSDK-Platform"] == "android/google/tv"
     assert auth["headers"]["X-BAMSDK-Client-Id"] == CLIENT
     assert auth["headers"]["X-BAMSDK-Version"] == "19.0.0"
-    assert auth["headers"]["X-Application-Version"] == "0.1.1"
+    assert auth["headers"]["X-Application-Version"] == "26.6.0+rc5-2026.04.21.0"
     assert "android; tv" in auth["headers"]["User-Agent"]
     assert auth["headers"]["X-BAMSDK-Transaction-Id"]
     assert auth["payload"]["operationName"] == "authenticateWithOtp"
@@ -357,12 +388,117 @@ def otp_redeem_shape():
     assert verify["payload"]["variables"] == {}
     assert verify["headers"]["Authorization"] == "Bearer access-1"
     saved = json.loads(open(os.path.join(profile, "session.json"), encoding="utf-8").read())
-    assert saved["accessToken"] == "access-1"
-    assert saved["refreshToken"] == "refresh-1"
+    assert verify["headers"]["Authorization"] == "Bearer access-1"
+    assert saved["accessToken"] == "access-checked"
+    assert saved["refreshToken"] == "refresh-checked"
     print("== otp redeem ==")
     print(" authenticateWithOtp", auth["url"], "passcode_type", type(entered["passcode"]).__name__)
     print(" loginWithActionGrant", login["payload"]["operationName"])
     print(" LoginSessionCheck", verify["headers"]["Authorization"].split(" ", 1)[0])
+    print(" saved_token", saved["accessToken"])
+
+
+def home_request_matches_android():
+    """Home, rails, search, and playback follow the Android TV explore contract."""
+    import base64
+    import time
+
+    from resources.lib.disney import CLIENT, CLIENT_KEY, DEVICE_GRAPH, EXPLORE, PROVIDER_VERSION, Client
+
+    profile = tempfile.mkdtemp(prefix="kodidisney-home-")
+    payload = base64.urlsafe_b64encode(json.dumps({"exp": int(time.time()) - 30}).encode()).rstrip(b"=").decode()
+    expired = "eyJhbGciOiJIUzI1NiJ9.%s.sig" % payload
+    calls = []
+
+    def transport(url, body, headers):
+        calls.append({"url": url, "payload": body, "headers": headers})
+        name = (body or {}).get("operationName") if isinstance(body, dict) else ""
+        if name == "refreshToken":
+            return {"extensions": {"sdk": {"token": {"accessToken": "access-refreshed", "refreshToken": "refresh-new"}}}}
+        if name == "LoginSessionCheck":
+            return {
+                "data": {"me": {"account": {"id": "acct"}, "activeSession": {"isSubscriber": True}}},
+                "extensions": {"sdk": {"token": {"accessToken": "access-checked", "refreshToken": "refresh-checked"}}},
+            }
+        if name == "AppProfiles":
+            return {
+                "data": {
+                    "me": {
+                        "account": {
+                            "id": "acct",
+                            "activeProfile": {"id": "prof-1"},
+                            "profiles": [
+                                {
+                                    "id": "prof-1",
+                                    "name": "Home",
+                                    "attributes": {"parentalControls": {"isPinProtected": False}},
+                                }
+                            ],
+                        }
+                    }
+                }
+            }
+        if name == "switchProfile":
+            assert headers["Authorization"] == "Bearer access-checked"
+            return {"extensions": {"sdk": {"token": {"accessToken": "access-profile", "refreshToken": "refresh-profile"}}}}
+        if url.endswith("/deeplink?refId=home&refIdType=deeplinkId&action=browse"):
+            return {"data": {"deeplink": {"actions": [{"type": "browse", "pageId": "page-home"}]}}}
+        if "/page/page-home?" in url:
+            return {"data": {"page": {"containers": []}}}
+        if "/set/set-1?" in url:
+            return {"data": {"set": {"items": []}}}
+        if "/search?query=encanto" in url:
+            return {"data": {"page": {"containers": []}}}
+        if url.endswith("/v7/playback/ctr-regular"):
+            return {"stream": {"sources": [{"complete": {"url": "https://example.test/video.mpd"}}]}}
+        raise AssertionError(url)
+
+    client = Client(profile, transport=transport)
+    client.save_session(expired, "refresh-old")
+    client.home_rails()
+    client.rail("set-1")
+    client.search("encanto")
+    client.playback("res-1")
+    names = [(call["payload"] or {}).get("operationName") for call in calls]
+    assert names[:4] == ["refreshToken", "LoginSessionCheck", "AppProfiles", "switchProfile"]
+    assert calls[0]["url"] == DEVICE_GRAPH
+    assert calls[0]["headers"]["Authorization"] == "Bearer " + CLIENT_KEY
+    assert calls[0]["headers"]["X-Disney-Identity-Operation"] == "refreshToken"
+    deep = next(call for call in calls if call["url"].endswith("/deeplink?refId=home&refIdType=deeplinkId&action=browse"))
+    assert deep["url"] == EXPLORE + "/deeplink?refId=home&refIdType=deeplinkId&action=browse"
+    assert deep["headers"]["Authorization"] == "Bearer access-profile"
+    assert deep["headers"]["Accept"] == "application/json"
+    assert deep["headers"]["X-Application-Version"] == PROVIDER_VERSION
+    assert PROVIDER_VERSION in deep["headers"]["User-Agent"]
+    assert deep["headers"]["X-BAMSDK-Platform"] == "android/google/tv"
+    assert deep["headers"]["X-BAMSDK-Platform-Id"] == "android-tv"
+    assert deep["headers"]["X-BAMSDK-Client-Id"] == CLIENT
+    assert deep["headers"]["X-BAMSDK-Version"] == "19.0.0"
+    assert "X-DSS-Feature-Filtering" not in deep["headers"]
+    assert "Content-Type" not in deep["headers"]
+    page = next(call for call in calls if "/page/page-home" in call["url"])
+    assert page["url"] == EXPLORE + "/page/page-home?disableSmartFocus=true&limit=20&enhancedContainersLimit=20"
+    assert page["headers"]["Authorization"] == "Bearer access-profile"
+    rail = next(call for call in calls if "/set/set-1" in call["url"])
+    assert rail["url"] == EXPLORE + "/set/set-1?limit=40&offset=0"
+    search = next(call for call in calls if "/search?" in call["url"])
+    assert search["url"] == EXPLORE + "/search?query=encanto"
+    play = next(call for call in calls if call["url"].endswith("/v7/playback/ctr-regular"))
+    assert play["headers"]["Accept"] == "application/vnd.media-service+json"
+    assert play["headers"]["X-DSS-Feature-Filtering"] == "true"
+    assert play["headers"]["X-DSS-Edge-Accept"] == "vnd.dss.edge+json; version=2"
+    assert play["headers"]["Authorization"] == "Bearer access-profile"
+    assert play["payload"]["playbackId"] == "res-1"
+    assert play["payload"]["playback"]["attributes"]["protocol"] == "HTTPS"
+    saved = json.loads(open(os.path.join(profile, "session.json"), encoding="utf-8").read())
+    assert saved["accessToken"] == "access-profile"
+    assert saved["profileId"] == "prof-1"
+    assert expired not in deep["headers"]["Authorization"]
+    print("== home request ==")
+    print(" ", deep["url"])
+    print(" authorization", deep["headers"]["Authorization"].split(" ", 1)[0], "access-profile")
+    print(" version", deep["headers"]["X-Application-Version"])
+    print(" refreshed_before_deeplink", names[0] == "refreshToken")
 
 
 def http_error_is_visible():

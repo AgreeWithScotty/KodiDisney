@@ -1,3 +1,9 @@
+0.1.2
+- Send the published Android TV application version on explore and playback.
+- Refresh an expired account token, then keep the LoginSessionCheck token.
+- Select the active profile before home, rails, search, and playback.
+- Log redacted request headers when Disney answers 4xx.
+
 0.1.1
 - Show the HTTP status and Disney error when an email code is rejected.
 - Send the same email-code headers and GraphQL calls as the Android TV app.

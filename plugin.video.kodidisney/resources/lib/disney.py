@@ -6,8 +6,10 @@ endpoints as the Android app. Playback is a normal Widevine license request
 made later by inputstream.adaptive. This module does not handle CDM data.
 """
 
+import base64
 import json
 import re
+import time
 import uuid
 import urllib.parse
 import urllib.request
@@ -19,8 +21,12 @@ DEVICE_GRAPH = "https://disney.api.edge.bamgrid.com/graph/v1/device/graphql"
 ACCOUNT_GRAPH = "https://disney.api.edge.bamgrid.com/v1/public/graphql"
 EXPLORE = "https://disney.api.edge.bamgrid.com/explore/v1.10"
 LICENSE_URL = "https://disney.playback.edge.bamgrid.com/widevine/v1/obtain-license"
-APP_VERSION = "0.1.1"
-USER_AGENT = "BAMSDK/v19.0.0 (%s %s; v7.0/v19.0.0; android; tv)" % (CLIENT, APP_VERSION)
+# Published Android TV client contract. Explore answers HTTP 400 invalid-request
+# when X-Application-Version is this add-on's own version. Smooth-Dis uses this
+# same string for provider calls that check the header.
+PROVIDER_VERSION = "26.6.0+rc5-2026.04.21.0"
+USER_AGENT = "BAMSDK/v19.0.0 (%s %s; v7.0/v19.0.0; android; tv)" % (CLIENT, PROVIDER_VERSION)
+HOME_DEEPLINK = EXPLORE + "/deeplink?refId=home&refIdType=deeplinkId&action=browse"
 
 REGISTER = (
     "mutation ($registerDevice: RegisterDeviceInput!) { "
@@ -77,7 +83,7 @@ _OPENER = urllib.request.build_opener(_KeepStatus)
 
 
 class DisneyError(Exception):
-    def __init__(self, stage, status=0, method="", url="", body="", code="", api_message=""):
+    def __init__(self, stage, status=0, method="", url="", body="", code="", api_message="", headers=None):
         self.stage = stage
         self.status = status
         self.method = method
@@ -85,15 +91,19 @@ class DisneyError(Exception):
         self.body = body
         self.code = code
         self.api_message = api_message
+        self.headers = headers or {}
         super(DisneyError, self).__init__("Disney+ request failed")
 
     def log_line(self):
-        return "Smooth Disney+ %s %s status %s %s" % (
+        line = "Smooth Disney+ %s %s status %s %s" % (
             self.method or "-",
             self.url or "-",
             self.status or "-",
             self.body or "",
         )
+        if self.headers and 400 <= int(self.status or 0) < 500:
+            line += " headers " + json.dumps(self.headers, sort_keys=True)
+        return line
 
     def dialog_text(self):
         parts = []
@@ -112,6 +122,17 @@ def redact_text(text):
     text = _SECRET_FIELD.sub(r"\1[redacted]", text)
     text = _EMAIL.sub("[redacted-email]", text)
     return text[:500]
+
+
+def redact_headers(headers):
+    safe = {}
+    for key, value in (headers or {}).items():
+        text = str(value)
+        if re.search(r"(?i)authorization|token|cookie", key):
+            safe[key] = "Bearer [redacted]" if text.lower().startswith("bearer ") else "[redacted]"
+        else:
+            safe[key] = redact_text(text)
+    return safe
 
 
 def redact_url(url):
@@ -170,6 +191,7 @@ def urllib_transport(url, payload, headers):
             body=redacted,
             code=code,
             api_message=message,
+            headers=redact_headers(headers) if 400 <= status < 500 else None,
         )
     if data is None:
         raise DisneyError("json", status=status, method=method, url=safe_url, body=redacted)
@@ -182,6 +204,7 @@ class Client(object):
         self.transport = transport or urllib_transport
         self.quality = quality if quality in ("regular", "high") else "regular"
         self._device = None
+        self._refreshed = False
 
     def _session_path(self):
         return self.profile / "session.json"
@@ -198,13 +221,16 @@ class Client(object):
             return None
         return data
 
-    def save_session(self, access, refresh):
+    def save_session(self, access, refresh, profile_id=None):
+        if profile_id is None:
+            current = self.load_session() or {}
+            profile_id = current.get("profileId") or ""
+        body = {"accessToken": access, "refreshToken": refresh}
+        if profile_id:
+            body["profileId"] = profile_id
         self.profile.mkdir(parents=True, exist_ok=True)
         path = self._session_path()
-        path.write_text(
-            json.dumps({"accessToken": access, "refreshToken": refresh}),
-            encoding="utf-8",
-        )
+        path.write_text(json.dumps(body), encoding="utf-8")
         try:
             path.chmod(0o600)
         except OSError:
@@ -221,7 +247,7 @@ class Client(object):
             "User-Agent": USER_AGENT,
             "Accept": "application/vnd.media-service+json" if playback else "application/json",
             "Accept-Encoding": "identity",
-            "X-Application-Version": APP_VERSION,
+            "X-Application-Version": PROVIDER_VERSION,
             "X-BAMSDK-Transaction-Id": str(uuid.uuid4()),
             "X-BAMSDK-Platform-Id": "android-tv",
             "X-BAMSDK-Platform": "android/google/tv",
@@ -258,6 +284,16 @@ class Client(object):
         if not access or not refresh:
             raise DisneyError("token")
         return access, refresh
+
+    def _tokens_if_present(self, response, access, refresh):
+        """Prefer the token LoginSessionCheck returns over the grant token."""
+        try:
+            token = response["extensions"]["sdk"]["token"]
+        except (KeyError, TypeError):
+            return access, refresh
+        if not isinstance(token, dict):
+            return access, refresh
+        return token.get("accessToken") or access, token.get("refreshToken") or refresh
 
     def register(self):
         data = self._request(
@@ -339,11 +375,12 @@ class Client(object):
             self._device,
         )
         access, refresh = self._tokens(login)
-        self._request(
+        checked = self._request(
             ACCOUNT_GRAPH,
             {"operationName": "LoginSessionCheck", "query": VERIFY, "variables": {}},
             access,
         )
+        access, refresh = self._tokens_if_present(checked, access, refresh)
         self.save_session(access, refresh)
         self._device = None
         return access
@@ -352,7 +389,15 @@ class Client(object):
         session = self.load_session()
         if not session:
             raise DisneyError("session")
-        return session["accessToken"]
+        access = session["accessToken"]
+        if _token_fresh(access) or self._refreshed:
+            return access
+        self._refreshed = True
+        try:
+            return self.refresh()
+        except DisneyError:
+            self._refreshed = False
+            raise
 
     def refresh(self):
         session = self.load_session()
@@ -369,6 +414,12 @@ class Client(object):
             identity=True,
         )
         access, refresh = self._tokens(data)
+        checked = self._request(
+            ACCOUNT_GRAPH,
+            {"operationName": "LoginSessionCheck", "query": VERIFY, "variables": {}},
+            access,
+        )
+        access, refresh = self._tokens_if_present(checked, access, refresh)
         self.save_session(access, refresh)
         return access
 
@@ -412,12 +463,33 @@ class Client(object):
             {"operationName": "switchProfile", "query": SWITCH, "variables": variables},
         )
         access, refresh = self._tokens(data)
-        self.save_session(access, refresh)
+        self.save_session(access, refresh, profile_id)
+
+    def ensure_profile(self):
+        """Browse uses the profile token, which switchProfile rotates into place."""
+        session = self.load_session()
+        if not session:
+            raise DisneyError("session")
+        if session.get("profileId"):
+            return session["profileId"]
+        profiles, active = self.profiles()
+        session = self.load_session() or session
+        chosen = active or (profiles[0]["id"] if profiles else "")
+        row = None
+        for item in profiles:
+            if item["id"] == chosen:
+                row = item
+                break
+        if chosen and row and not row.get("pin"):
+            self.switch_profile(chosen)
+            return chosen
+        if chosen:
+            self.save_session(session["accessToken"], session["refreshToken"], chosen)
+        return chosen
 
     def home_rails(self):
-        link = self._authed(
-            EXPLORE + "/deeplink?refId=home&refIdType=deeplinkId&action=browse"
-        )
+        self.ensure_profile()
+        link = self._authed(HOME_DEEPLINK)
         try:
             page_id = _browse_page(link["data"]["deeplink"])
         except (KeyError, TypeError):
@@ -431,7 +503,8 @@ class Client(object):
             raise DisneyError("home")
 
     def rail(self, set_id):
-        data = self._authed(EXPLORE + "/set/%s?limit=30&offset=0" % urllib.parse.quote(set_id, safe=""))
+        self.ensure_profile()
+        data = self._authed(EXPLORE + "/set/%s?limit=40&offset=0" % urllib.parse.quote(set_id, safe=""))
         body = (data.get("data") or {}).get("set") or (data.get("data") or {})
         return titles(body)
 
@@ -439,6 +512,7 @@ class Client(object):
         text = (query or "").strip()
         if not text or len(text) > 200:
             raise DisneyError("search")
+        self.ensure_profile()
         data = self._authed(EXPLORE + "/search?query=" + urllib.parse.quote(text))
         try:
             return titles(data["data"]["page"])
@@ -446,6 +520,7 @@ class Client(object):
             raise DisneyError("search")
 
     def page(self, page_id):
+        self.ensure_profile()
         data = self._authed(_page_url(page_id))
         try:
             body = data["data"]["page"]
@@ -455,6 +530,7 @@ class Client(object):
         return found or rails(body)
 
     def playback(self, resource_id):
+        self.ensure_profile()
         scenario = "ctr-high" if self.quality == "high" else "ctr-regular"
         attributes = {
             "codecs": {"supportsMultiCodecMaster": False},
@@ -485,10 +561,26 @@ def license_key(plan):
         [
             "Authorization=Bearer %s" % plan["access"],
             "Content-Type=application/octet-stream",
-            "X-Application-Version=%s" % APP_VERSION,
+            "X-Application-Version=%s" % PROVIDER_VERSION,
         ]
     )
     return "%s|%s|R{SSM}|" % (plan["license"], headers)
+
+
+def _token_fresh(token):
+    """Account JWTs are refreshed inside the two-minute window Android uses."""
+    parts = (token or "").split(".")
+    if len(parts) != 3:
+        return True
+    try:
+        pad = "=" * (-len(parts[1]) % 4)
+        payload = json.loads(base64.urlsafe_b64decode(parts[1] + pad))
+        exp = int(payload.get("exp") or 0)
+    except (ValueError, TypeError):
+        return False
+    if exp <= 0:
+        return False
+    return exp * 1000 - time.time() * 1000 > 120000
 
 
 def _page_url(page_id):
