@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <addons>
-<addon id="plugin.video.kodidisney" name="Smooth Disney+" version="0.2.6" provider-name="AgreeWithScotty">
+<addon id="plugin.video.kodidisney" name="Smooth Disney+" version="0.2.7" provider-name="AgreeWithScotty">
   <requires>
     <import addon="xbmc.python" version="3.0.1"/>
     <import addon="inputstream.adaptive" version="21.5.0"/>
@@ -19,7 +19,7 @@
     <platform>all</platform>
     <license>GPL-3.0-only</license>
     <source>https://github.com/AgreeWithScotty/KodiDisney</source>
-    <news>0.2.6[CR]- Open the window after the videos busy dialog closes, so a refused window cannot spin forever.</news>
+    <news>0.2.7[CR]- Load the signed-in profile picture and ripcut artwork, and show a notification when Disney refuses a request.</news>
     <assets>
       <icon>icon.png</icon>
       <fanart>fanart.jpg</fanart>
