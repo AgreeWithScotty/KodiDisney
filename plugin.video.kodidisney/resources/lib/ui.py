@@ -177,7 +177,7 @@ class SmoothWindow(xbmcgui.WindowXML):
         self.getControl(306).setLabel("Resume" if resume else "Play")
         self.getControl(308).setLabel("Trailer")
         self.getControl(318).setLabel("Watchlist")
-        image = art or item.get("art") or ""
+        image = _circle(art or item.get("art") or "")
         if image:
             for control_id in (130, 201, 301, 501):
                 self.getControl(control_id).setImage(image, False)
@@ -288,39 +288,41 @@ class SmoothWindow(xbmcgui.WindowXML):
             for control_id in MENU_ART:
                 self._hide(control_id)
             self._place(130, 480, 108, 860, 860)
-            self._place(131, 480, 108, 860, 860)
+            self._hide(131)
             self._hide(134)
             self._hide(152)
             self._hide(132)
             for index, (control_id, _label) in enumerate(MENU):
                 self._place(control_id, 1448, 300 + index * 78, 438, 76)
         elif name == "home":
-            for control_id in HOME_ART:
-                self._hide(control_id)
+            # TitleOrb is 500px at (280,20). ContentRail cards are 142x140 with a 134x105 poster.
             self._place(201, 560, 40, 1000, 1000)
-            self._place(202, 560, 40, 1000, 1000)
-            self._place(253, 698, 640, 724, 160)
-            self._place(203, 698, 640, 724, 160)
-            self._place(204, 730, 820, 660, 48)
+            self._hide(202)
+            self._place(253, 698, 700, 724, 110)
+            self._place(203, 698, 700, 724, 110)
+            self._place(204, 690, 830, 760, 44)
             self._hide(205)
-            for index, control_id in enumerate(HOME_BUTTONS):
-                self._place(control_id, 66, 130 + index * 100, 300, 64)
+            self._hide(206)
+            for index, art_id in enumerate(HOME_ART):
+                top = 130 + index * 280
+                self._place(art_id, 66, top, 268, 210)
+                self._place(HOME_BUTTONS[index], 66, top + 214, 268, 56)
         elif name == "details":
             self._place(301, 36, 140, 840, 840)
-            self._place(302, 36, 140, 840, 840)
+            self._hide(302)
             self._place(353, 960, 120, 900, 158)
             self._place(303, 960, 120, 900, 158)
-            self._place(304, 960, 300, 880, 180)
-            self._place(305, 960, 500, 880, 40)
-            self._place(310, 960, 548, 420, 40)
-            self._place(311, 960, 608, 880, 44)
+            self._place(304, 960, 300, 880, 150)
+            self._place(305, 960, 460, 880, 36)
+            self._place(310, 960, 508, 880, 36)
+            self._place(311, 960, 556, 880, 40)
             for control_id in (312, 313, 314):
                 self._hide(control_id)
-            self._place(317, 960, 670, 880, 80)
-            self._place(306, 960, 860, 240, 72)
-            self._place(308, 1220, 860, 250, 72)
-            self._place(318, 1490, 860, 280, 72)
-            self._place(319, 960, 960, 880, 36)
+            self._place(317, 960, 608, 880, 72)
+            self._place(306, 960, 700, 226, 78)
+            self._place(308, 1212, 700, 240, 78)
+            self._place(318, 1478, 700, 264, 78)
+            self._place(319, 960, 792, 880, 36)
         elif name == "brands":
             # genreGuide() is moveTo(220,356) quadTo(480,500,740,356), doubled.
             slots = ((411, 743), (654, 812), (898, 849), (1141, 853), (1384, 825), (1627, 763))
@@ -356,9 +358,9 @@ class SmoothWindow(xbmcgui.WindowXML):
             if view == "details":
                 self._apply_hero(self._mock[0], art=_mock_art("hero"))
             self._show(view)
-            xbmc.sleep(700)
+            _settle()
             xbmc.executebuiltin("TakeScreenshot(%s/%s.png,false)" % (folder, name))
-            xbmc.sleep(900)
+            xbmc.sleep(500)
         continued = dict(self._mock[0])
         continued["progress"] = 42
         self._apply_hero(continued, art=_mock_art("hero"))
@@ -368,10 +370,55 @@ class SmoothWindow(xbmcgui.WindowXML):
         self._place(205, 1606, 862, 288, 72)
         self.getControl(205).setLabel("Resume")
         self.getControl(206).setLabel("18 min left")
-        xbmc.sleep(700)
+        _settle()
         xbmc.executebuiltin("TakeScreenshot(%s/continue.png,false)" % folder)
-        xbmc.sleep(900)
+        xbmc.sleep(500)
         xbmc.executebuiltin("Quit")
+
+
+def _settle():
+    """Wait until Kodi's busy spinner is gone before a screenshot."""
+    xbmc.executebuiltin("Dialog.Close(busydialog,true)")
+    xbmc.executebuiltin("Dialog.Close(busydialognocancel,true)")
+    for _ in range(30):
+        busy = xbmc.getCondVisibility("Window.IsActive(busydialog)") or xbmc.getCondVisibility(
+            "Window.IsActive(busydialognocancel)"
+        )
+        if not busy:
+            break
+        xbmc.sleep(100)
+    xbmc.sleep(600)
+
+
+def _circle(src):
+    """Center-crop artwork into one circle so the picture and the ring are the same edge."""
+    if not src or not os.path.isfile(src):
+        return src
+    try:
+        from PIL import Image, ImageDraw
+    except ImportError:
+        return src
+    folder = os.environ.get("KODIDISNEY_SHOTS", "/tmp/kodidisney-shots")
+    try:
+        os.makedirs(folder)
+    except OSError:
+        pass
+    dest = os.path.join(folder, "circle-%s.png" % os.path.basename(src))
+    image = Image.open(src).convert("RGBA")
+    side = min(image.size)
+    left = (image.width - side) // 2
+    top = max(0, (image.height - side) // 2 - int(side * 0.04))
+    image = image.crop((left, top, left + side, min(image.height, top + side)))
+    if image.size[0] != image.size[1]:
+        side = min(image.size)
+        image = image.crop((0, 0, side, side))
+    image = image.resize((800, 800), Image.Resampling.LANCZOS)
+    mask = Image.new("L", (800, 800), 0)
+    # Inset so a source file's own circular edge or a leftover glyph is cut off.
+    ImageDraw.Draw(mask).ellipse((36, 36, 763, 763), fill=255)
+    image.putalpha(mask)
+    image.save(dest)
+    return dest
 
 
 def _home_titles(client):

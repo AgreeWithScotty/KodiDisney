@@ -1,3 +1,9 @@
+0.2.3
+- Circle the hero in one image so the picture and the ring share an edge, and wait out Kodi's busy spinner before a shot.
+- Left-align the badge, genres, and actions with the synopsis, at the TvUi gaps.
+- Put a poster above each rail title, as ContentRail does.
+- Paint titles from the font file so the atlas no longer doubles an edge, and keep the meta line on one row.
+
 0.2.2
 - Remove the empty image that drew a stray mark under the hero.
 - Place the home title inside the circle and the menu, details, and list where TvUi places them.

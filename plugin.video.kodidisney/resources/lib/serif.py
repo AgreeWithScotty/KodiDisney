@@ -75,11 +75,40 @@ def _atlas():
     return _META, _PIXELS
 
 
+def _render_font(text, dest, width, height, size):
+    """Paint with the shipped face when Pillow is available. One edge, no atlas bleed."""
+    font_path = _MEDIA.parent / "fonts" / "NotoSerifDisplay-Regular.ttf"
+    try:
+        from PIL import Image, ImageDraw, ImageFont
+    except ImportError:
+        return ""
+    if not font_path.is_file():
+        return ""
+    font = ImageFont.truetype(str(font_path), int(size))
+    bbox = font.getbbox(text)
+    text_w = max(1, bbox[2] - bbox[0] + 8)
+    text_h = max(1, bbox[3] - bbox[1] + 8)
+    if text_w > width and width > 8:
+        font = ImageFont.truetype(str(font_path), max(12, int(size * width / text_w)))
+        bbox = font.getbbox(text)
+        text_w = max(1, bbox[2] - bbox[0] + 8)
+        text_h = max(1, bbox[3] - bbox[1] + 8)
+    canvas_w = min(width, text_w)
+    canvas_h = max(height, text_h)
+    image = Image.new("RGBA", (canvas_w, canvas_h), (0, 0, 0, 0))
+    ImageDraw.Draw(image).text((4 - bbox[0], 4 - bbox[1]), text, font=font, fill=(242, 237, 226, 255))
+    image.save(dest)
+    return dest
+
+
 def render_title(text, dest, width, height, size=78):
     """Paint ivory serif text into a transparent PNG. Returns the path or ''."""
     text = (text or "").strip()
     if not text or width < 8 or height < 8:
         return ""
+    painted = _render_font(text, dest, width, height, size)
+    if painted:
+        return painted
     try:
         meta, pixels = _atlas()
     except (OSError, ValueError):
