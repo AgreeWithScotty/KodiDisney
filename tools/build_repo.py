@@ -177,6 +177,18 @@ def write_index(directory, zips):
             % (zip_name, zip_name, kilobytes)
         )
         names.append(zip_name)
+    for extra in ("addons.xml", "addons.xml.md5"):
+        extra_path = directory / extra
+        if not extra_path.is_file():
+            continue
+        kilobytes = max(1, extra_path.stat().st_size // 1024)
+        rows.append(
+            '<tr><td valign="top">&nbsp;</td><td><a href="%s">%s</a></td>'
+            '<td align="right">1980-01-01 00:00  </td>'
+            '<td align="right"> %dK</td><td>&nbsp;</td></tr>\n'
+            % (extra, extra, kilobytes)
+        )
+    expected = names + ["addons.xml", "addons.xml.md5"]
     html = (
         '<!DOCTYPE HTML PUBLIC "-//W3C//DTD HTML 3.2 Final//EN">\n'
         "<html>\n"
@@ -197,10 +209,10 @@ def write_index(directory, zips):
         "</body></html>\n"
     ) % (index_of, index_of, "".join(rows))
     targets = kodi_link_targets(html)
-    if targets != names:
+    if targets != expected:
         fail("index.html is not readable by Kodi's HTTP directory parser: %r" % (targets,))
     directory_path = folder_url.split("://", 1)[1].split("/", 1)[1]
-    for zip_name in names:
+    for zip_name in expected:
         resolved = urllib.parse.urljoin(folder_url, zip_name)
         if resolved != folder_url + zip_name:
             fail("index.html href does not resolve under %s: %s" % (folder_url, resolved))

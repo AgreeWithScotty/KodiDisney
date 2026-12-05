@@ -7,7 +7,8 @@ made later by inputstream.adaptive. This module does not handle CDM data.
 """
 
 import json
-import urllib.error
+import re
+import uuid
 import urllib.parse
 import urllib.request
 from pathlib import Path
@@ -18,7 +19,8 @@ DEVICE_GRAPH = "https://disney.api.edge.bamgrid.com/graph/v1/device/graphql"
 ACCOUNT_GRAPH = "https://disney.api.edge.bamgrid.com/v1/public/graphql"
 EXPLORE = "https://disney.api.edge.bamgrid.com/explore/v1.10"
 LICENSE_URL = "https://disney.playback.edge.bamgrid.com/widevine/v1/obtain-license"
-USER_AGENT = "BAMSDK/v19.0.0 (%s 0.1.0; v7.0/v19.0.0; android; tv)" % CLIENT
+APP_VERSION = "0.1.1"
+USER_AGENT = "BAMSDK/v19.0.0 (%s %s; v7.0/v19.0.0; android; tv)" % (CLIENT, APP_VERSION)
 
 REGISTER = (
     "mutation ($registerDevice: RegisterDeviceInput!) { "
@@ -49,30 +51,129 @@ SWITCH = (
     "mutation switchProfile($input: SwitchProfileInput!) { "
     "switchProfile(switchProfile: $input) { account { activeProfile { id } } } }"
 )
+VERIFY = (
+    "query LoginSessionCheck { me { account { id } activeSession { "
+    "isSubscriber inSupportedLocation entitlements } } }"
+)
+
+_EMAIL = re.compile(r"[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}")
+_JWT = re.compile(r"eyJ[A-Za-z0-9_\-]{8,}\.[A-Za-z0-9_\-]+\.[A-Za-z0-9_\-]+")
+_BEARER = re.compile(r"(?i)bearer\s+[A-Za-z0-9._\-+/=]+")
+_SECRET_FIELD = re.compile(
+    r'(?i)("?(?:accessToken|refreshToken|actionGrant|subject_token|actor_token|authorization|passcode)"?\s*[:=]\s*"?)[^"\s,}]+'
+)
+
+
+class _KeepStatus(urllib.request.HTTPErrorProcessor):
+    """Leave 3xx and 4xx responses in place. Android does not follow redirects."""
+
+    def http_response(self, request, response):
+        return response
+
+    https_response = http_response
+
+
+_OPENER = urllib.request.build_opener(_KeepStatus)
 
 
 class DisneyError(Exception):
-    def __init__(self, stage):
-        super(DisneyError, self).__init__("Disney+ request failed")
+    def __init__(self, stage, status=0, method="", url="", body="", code="", api_message=""):
         self.stage = stage
+        self.status = status
+        self.method = method
+        self.url = url
+        self.body = body
+        self.code = code
+        self.api_message = api_message
+        super(DisneyError, self).__init__("Disney+ request failed")
+
+    def log_line(self):
+        return "Smooth Disney+ %s %s status %s %s" % (
+            self.method or "-",
+            self.url or "-",
+            self.status or "-",
+            self.body or "",
+        )
+
+    def dialog_text(self):
+        parts = []
+        if self.status:
+            parts.append("HTTP %s" % self.status)
+        if self.code:
+            parts.append(str(self.code))
+        if self.api_message:
+            parts.append(self.api_message)
+        return "\n".join(parts) or "Disney+ did not accept that request."
+
+
+def redact_text(text):
+    text = _BEARER.sub("Bearer [redacted]", text or "")
+    text = _JWT.sub("[redacted-jwt]", text)
+    text = _SECRET_FIELD.sub(r"\1[redacted]", text)
+    text = _EMAIL.sub("[redacted-email]", text)
+    return text[:500]
+
+
+def redact_url(url):
+    parts = urllib.parse.urlsplit(url or "")
+    query = []
+    for key, value in urllib.parse.parse_qsl(parts.query, keep_blank_values=True):
+        if re.search(r"(?i)token|email|passcode|code|auth", key):
+            value = "[redacted]"
+        else:
+            value = redact_text(value)
+        query.append("%s=%s" % (key, value))
+    return urllib.parse.urlunsplit((parts.scheme, parts.netloc, parts.path, "&".join(query), ""))
+
+
+def _api_fields(data):
+    if not isinstance(data, dict):
+        return "", ""
+    errors = data.get("errors")
+    if isinstance(errors, list) and errors and isinstance(errors[0], dict):
+        err = errors[0]
+        ext = err.get("extensions") if isinstance(err.get("extensions"), dict) else {}
+        code = ext.get("code") or err.get("code") or ""
+        message = err.get("message") or err.get("description") or ""
+        return str(code)[:80], redact_text(str(message))[:180]
+    if data.get("error"):
+        return str(data.get("error_code") or data.get("error"))[:80], redact_text(
+            str(data.get("error_description") or "")
+        )[:180]
+    return "", ""
 
 
 def urllib_transport(url, payload, headers):
-    data = None if payload is None else json.dumps(payload).encode("utf-8")
-    request = urllib.request.Request(url, data=data, headers=headers)
+    method = "GET" if payload is None else "POST"
+    raw = None if payload is None else json.dumps(payload, separators=(",", ":")).encode("utf-8")
+    request = urllib.request.Request(url, data=raw, headers=headers, method=method)
     try:
-        with urllib.request.urlopen(request, timeout=20) as response:
-            body = response.read()
-            status = response.status
-    except urllib.error.HTTPError as error:
-        error.read()
-        raise DisneyError("http")
-    if status < 200 or status >= 300:
-        raise DisneyError("http")
+        response = _OPENER.open(request, timeout=20)
+        status = response.status
+        body = response.read()
+    except Exception as error:
+        raise DisneyError("network", method=method, url=redact_url(url), api_message=redact_text(str(error))[:180])
+    text = body.decode("utf-8", "replace")
+    redacted = redact_text(text)
+    safe_url = redact_url(url)
     try:
-        return json.loads(body.decode("utf-8"))
+        data = json.loads(text) if text else {}
     except ValueError:
-        raise DisneyError("json")
+        data = None
+    code, message = _api_fields(data) if isinstance(data, dict) else ("", "")
+    if status < 200 or status >= 300 or code or (isinstance(data, dict) and data.get("errors")):
+        raise DisneyError(
+            "http",
+            status=status,
+            method=method,
+            url=safe_url,
+            body=redacted,
+            code=code,
+            api_message=message,
+        )
+    if data is None:
+        raise DisneyError("json", status=status, method=method, url=safe_url, body=redacted)
+    return data
 
 
 class Client(object):
@@ -115,11 +216,13 @@ class Client(object):
             path.unlink()
         self._device = None
 
-    def _headers(self, token, playback):
+    def _headers(self, token, playback, identity=False):
         headers = {
             "User-Agent": USER_AGENT,
             "Accept": "application/vnd.media-service+json" if playback else "application/json",
-            "X-Application-Version": "0.1.0",
+            "Accept-Encoding": "identity",
+            "X-Application-Version": APP_VERSION,
+            "X-BAMSDK-Transaction-Id": str(uuid.uuid4()),
             "X-BAMSDK-Platform-Id": "android-tv",
             "X-BAMSDK-Platform": "android/google/tv",
             "X-BAMSDK-Client-Id": CLIENT,
@@ -128,20 +231,22 @@ class Client(object):
         if playback:
             headers["X-DSS-Feature-Filtering"] = "true"
             headers["X-DSS-Edge-Accept"] = "vnd.dss.edge+json; version=2"
+        if identity:
+            headers["X-Disney-Identity-Operation"] = "refreshToken"
         if token:
             headers["Authorization"] = "Bearer " + token
         return headers
 
-    def _request(self, url, payload, token, playback=False):
-        headers = self._headers(token, playback)
+    def _request(self, url, payload, token, playback=False, identity=False):
+        headers = self._headers(token, playback, identity)
         if payload is not None:
             headers["Content-Type"] = "application/json"
         try:
             return self.transport(url, payload, headers)
         except DisneyError:
             raise
-        except Exception:
-            raise DisneyError("network")
+        except Exception as error:
+            raise DisneyError("network", method="POST" if payload is not None else "GET", url=redact_url(url), api_message=redact_text(str(error))[:180])
 
     def _tokens(self, response):
         try:
@@ -166,8 +271,8 @@ class Client(object):
                             "osDeviceIds": [],
                             "manufacturer": "Kodi",
                             "model": "Kodi",
-                            "operatingSystem": "Linux",
-                            "operatingSystemVersion": "21",
+                            "operatingSystem": "Android",
+                            "operatingSystemVersion": "14",
                             "brand": "Kodi",
                         },
                         "deviceFamily": "android",
@@ -205,21 +310,25 @@ class Client(object):
     def confirm_code(self, email, code):
         if not self._device:
             raise DisneyError("code")
+        # Android sends the typed code as a string, including any leading zeros.
+        passcode = str(code).strip()
         authenticated = self._request(
             ACCOUNT_GRAPH,
             {
                 "operationName": "authenticateWithOtp",
                 "query": AUTHENTICATE,
-                "variables": {"input": {"email": email, "passcode": code}},
+                "variables": {"input": {"email": email, "passcode": passcode}},
             },
             self._device,
         )
         try:
-            grant = authenticated["data"]["authenticateWithOtp"].get("actionGrant") or ""
+            action = authenticated["data"]["authenticateWithOtp"]
+            grant = action.get("actionGrant") or ""
         except (KeyError, TypeError):
             raise DisneyError("verify")
         if not grant:
-            raise DisneyError("verify")
+            reason = "Disney+ asked for an extra security check" if action.get("securityAction") else "Disney+ did not return a sign-in grant"
+            raise DisneyError("verify", api_message=reason)
         login = self._request(
             ACCOUNT_GRAPH,
             {
@@ -230,6 +339,11 @@ class Client(object):
             self._device,
         )
         access, refresh = self._tokens(login)
+        self._request(
+            ACCOUNT_GRAPH,
+            {"operationName": "LoginSessionCheck", "query": VERIFY, "variables": {}},
+            access,
+        )
         self.save_session(access, refresh)
         self._device = None
         return access
@@ -252,6 +366,7 @@ class Client(object):
                 "variables": {"input": {"refreshToken": session["refreshToken"]}},
             },
             CLIENT_KEY,
+            identity=True,
         )
         access, refresh = self._tokens(data)
         self.save_session(access, refresh)
@@ -260,7 +375,9 @@ class Client(object):
     def _authed(self, url, payload=None, playback=False):
         try:
             return self._request(url, payload, self.access_token(), playback)
-        except DisneyError:
+        except DisneyError as error:
+            if error.status != 401:
+                raise
             return self._request(url, payload, self.refresh(), playback)
 
     def profiles(self):
@@ -368,7 +485,7 @@ def license_key(plan):
         [
             "Authorization=Bearer %s" % plan["access"],
             "Content-Type=application/octet-stream",
-            "X-Application-Version=0.1.0",
+            "X-Application-Version=%s" % APP_VERSION,
         ]
     )
     return "%s|%s|R{SSM}|" % (plan["license"], headers)

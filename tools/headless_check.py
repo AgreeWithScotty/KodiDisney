@@ -283,7 +283,7 @@ def main():
         "https://disney.playback.edge.bamgrid.com/widevine/v1/obtain-license"
         "|Authorization=Bearer test-access-token"
         "&Content-Type=application/octet-stream"
-        "&X-Application-Version=0.1.0|R{SSM}|"
+        "&X-Application-Version=0.1.1|R{SSM}|"
     )
     if license_value != expected:
         raise SystemExit("license_key mismatch")
@@ -296,6 +296,132 @@ def main():
     playback_urls = [call["url"] for call in calls if "/playback/" in call["url"]]
     print(" playback_url", playback_urls[-1])
     print(" session_file_keys", sorted(json.loads(open(os.path.join(profile, "session.json"), encoding="utf-8").read())))
+    otp_redeem_shape()
+    http_error_is_visible()
+
+
+def otp_redeem_shape():
+    """The email-code redeem calls match Smooth-Dis DisneyAuth.confirmCode."""
+    from resources.lib.disney import (
+        ACCOUNT_GRAPH,
+        ACTION_GRANT,
+        AUTHENTICATE,
+        CLIENT,
+        VERIFY,
+        Client,
+    )
+
+    profile = tempfile.mkdtemp(prefix="kodidisney-otp-")
+    calls = []
+
+    def transport(url, payload, headers):
+        calls.append({"url": url, "payload": payload, "headers": headers})
+        name = (payload or {}).get("operationName")
+        if name == "authenticateWithOtp":
+            return {"data": {"authenticateWithOtp": {"actionGrant": "grant-1", "securityAction": None}}}
+        if name == "loginWithActionGrant":
+            return {"extensions": {"sdk": {"token": {"accessToken": "access-1", "refreshToken": "refresh-1"}}}}
+        if name == "LoginSessionCheck":
+            return {"data": {"me": {"account": {"id": "acct"}, "activeSession": {"isSubscriber": True}}}}
+        raise AssertionError(name)
+
+    client = Client(profile, transport=transport)
+    client._device = "device-access"
+    client.confirm_code("viewer@example.test", "012345")
+    auth, login, verify = calls
+    assert auth["url"] == ACCOUNT_GRAPH
+    assert auth["headers"]["Authorization"] == "Bearer device-access"
+    assert auth["headers"]["Accept"] == "application/json"
+    assert auth["headers"]["Accept-Encoding"] == "identity"
+    assert auth["headers"]["Content-Type"] == "application/json"
+    assert auth["headers"]["X-BAMSDK-Platform-Id"] == "android-tv"
+    assert auth["headers"]["X-BAMSDK-Platform"] == "android/google/tv"
+    assert auth["headers"]["X-BAMSDK-Client-Id"] == CLIENT
+    assert auth["headers"]["X-BAMSDK-Version"] == "19.0.0"
+    assert auth["headers"]["X-Application-Version"] == "0.1.1"
+    assert "android; tv" in auth["headers"]["User-Agent"]
+    assert auth["headers"]["X-BAMSDK-Transaction-Id"]
+    assert auth["payload"]["operationName"] == "authenticateWithOtp"
+    assert auth["payload"]["query"] == AUTHENTICATE
+    entered = auth["payload"]["variables"]["input"]
+    assert entered["email"] == "viewer@example.test"
+    assert entered["passcode"] == "012345"
+    assert isinstance(entered["passcode"], str)
+    assert login["url"] == ACCOUNT_GRAPH
+    assert login["headers"]["Authorization"] == "Bearer device-access"
+    assert login["payload"]["operationName"] == "loginWithActionGrant"
+    assert login["payload"]["query"] == ACTION_GRANT
+    assert login["payload"]["variables"]["input"] == {"actionGrant": "grant-1"}
+    assert verify["payload"]["operationName"] == "LoginSessionCheck"
+    assert verify["payload"]["query"] == VERIFY
+    assert verify["payload"]["variables"] == {}
+    assert verify["headers"]["Authorization"] == "Bearer access-1"
+    saved = json.loads(open(os.path.join(profile, "session.json"), encoding="utf-8").read())
+    assert saved["accessToken"] == "access-1"
+    assert saved["refreshToken"] == "refresh-1"
+    print("== otp redeem ==")
+    print(" authenticateWithOtp", auth["url"], "passcode_type", type(entered["passcode"]).__name__)
+    print(" loginWithActionGrant", login["payload"]["operationName"])
+    print(" LoginSessionCheck", verify["headers"]["Authorization"].split(" ", 1)[0])
+
+
+def http_error_is_visible():
+    import threading
+    from http.server import BaseHTTPRequestHandler, HTTPServer
+
+    from resources.lib.disney import DisneyError, urllib_transport
+
+    class Handler(BaseHTTPRequestHandler):
+        def do_POST(self):
+            length = int(self.headers.get("Content-Length", "0"))
+            self.rfile.read(length)
+            body = json.dumps(
+                {
+                    "errors": [
+                        {
+                            "message": "bad code for user@example.test",
+                            "extensions": {"code": "idp.error.otp.invalid"},
+                        }
+                    ],
+                    "accessToken": "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.aaaaaaaaaa.bbbbbbbbbb",
+                }
+            ).encode("utf-8")
+            self.send_response(400)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def log_message(self, fmt, *args):
+            return
+
+    server = HTTPServer(("127.0.0.1", 0), Handler)
+    thread = threading.Thread(target=server.serve_forever)
+    thread.daemon = True
+    thread.start()
+    port = server.server_address[1]
+    try:
+        urllib_transport(
+            "http://127.0.0.1:%s/v1/public/graphql" % port,
+            {"operationName": "authenticateWithOtp"},
+            {"Content-Type": "application/json", "Authorization": "Bearer device-access"},
+        )
+    except DisneyError as error:
+        caught = error
+    else:
+        raise SystemExit("http error was not raised")
+    finally:
+        server.shutdown()
+    if caught.status != 400:
+        raise SystemExit("status %s" % caught.status)
+    if "idp.error.otp.invalid" not in caught.dialog_text() or "HTTP 400" not in caught.dialog_text():
+        raise SystemExit(caught.dialog_text())
+    detail = caught.log_line()
+    if "user@example.test" in detail or "eyJhbGci" in detail or "device-access" in detail:
+        raise SystemExit("secret leaked: %s" % detail)
+    print("== http error ==")
+    print(" ", caught.dialog_text().replace("\n", " | "))
+    print(" ", detail)
 
 
 if __name__ == "__main__":

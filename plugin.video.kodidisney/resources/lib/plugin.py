@@ -48,8 +48,8 @@ def run(argv, transport=None):
         else:
             xbmcplugin.endOfDirectory(handle, succeeded=False)
     except DisneyError as error:
-        xbmc.log("Smooth Disney+ failed at %s" % error.stage, xbmc.LOGERROR)
-        xbmcgui.Dialog().ok("Smooth Disney+", "Disney+ did not accept that request.")
+        xbmc.log(error.log_line(), xbmc.LOGERROR)
+        xbmcgui.Dialog().ok("Smooth Disney+", error.dialog_text())
         xbmcplugin.endOfDirectory(handle, succeeded=False)
 
 
