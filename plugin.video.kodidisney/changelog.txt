@@ -1,3 +1,9 @@
+0.2.4
+- Paint TitleOrb's bottom scrim into the home circle and lay the title and meta in its slots so they do not collide.
+- Size the details synopsis to its lines, capped at TvUi's description viewport, and stack the meta under it.
+- Drop the separate dark ring. The circle is one image.
+- Place Play, Trailer, and Watchlist at TvUi.details widths and gaps.
+
 0.2.3
 - Circle the hero in one image so the picture and the ring share an edge, and wait out Kodi's busy spinner before a shot.
 - Left-align the badge, genres, and actions with the synopsis, at the TvUi gaps.

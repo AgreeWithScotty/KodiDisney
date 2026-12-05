@@ -147,8 +147,10 @@ class SmoothWindow(xbmcgui.WindowXML):
         title = item.get("title") or ""
         meta = item.get("meta") or ""
         plot = item.get("plot") or ""
-        self._paint(title, 253, 203, 724, 160, 68)
-        self._paint(title, 353, 303, 900, 158, 106)
+        self._paint(title, 353, 303, 876, 158, 106)
+        self._hide(253)
+        self._hide(203)
+        self._hide(204)
         home_meta = "  ·  ".join(part.strip() for part in meta.split("·") if part.strip())
         parts = [part.strip() for part in home_meta.split("  ·  ") if part.strip()]
         self.getControl(204).setLabel("  ·  ".join(parts[:3]))
@@ -177,10 +179,15 @@ class SmoothWindow(xbmcgui.WindowXML):
         self.getControl(306).setLabel("Resume" if resume else "Play")
         self.getControl(308).setLabel("Trailer")
         self.getControl(318).setLabel("Watchlist")
-        image = _circle(art or item.get("art") or "")
-        if image:
-            for control_id in (130, 201, 301, 501):
-                self.getControl(control_id).setImage(image, False)
+        source = art or item.get("art") or ""
+        plain = _circle(source)
+        meta3 = "  ·  ".join(parts[:3])
+        orb = _circle(source, title=title, meta=meta3)
+        if plain:
+            for control_id in (130, 301, 501):
+                self.getControl(control_id).setImage(plain, False)
+        if orb:
+            self.getControl(201).setImage(orb, False)
 
     def _fill_menu(self, items):
         for index, control_id in enumerate(MENU_ART):
@@ -298,9 +305,9 @@ class SmoothWindow(xbmcgui.WindowXML):
             # TitleOrb is 500px at (280,20). ContentRail cards are 142x140 with a 134x105 poster.
             self._place(201, 560, 40, 1000, 1000)
             self._hide(202)
-            self._place(253, 698, 700, 724, 110)
-            self._place(203, 698, 700, 724, 110)
-            self._place(204, 690, 830, 760, 44)
+            self._hide(253)
+            self._hide(203)
+            self._hide(204)
             self._hide(205)
             self._hide(206)
             for index, art_id in enumerate(HOME_ART):
@@ -312,17 +319,28 @@ class SmoothWindow(xbmcgui.WindowXML):
             self._hide(302)
             self._place(353, 960, 120, 900, 158)
             self._place(303, 960, 120, 900, 158)
-            self._place(304, 960, 300, 880, 150)
-            self._place(305, 960, 460, 880, 36)
-            self._place(310, 960, 508, 880, 36)
-            self._place(311, 960, 556, 880, 40)
+            summary = ""
+            if self.hero:
+                summary = self.hero.get("synopsis") or self.hero.get("plot") or ""
+            # Description viewport is 128px on the 540 stage. Meta follows it, then the buttons.
+            box_h = _block_height(summary, 876, 32)
+            self._place(304, 960, 298, 876, box_h)
+            y = 298 + box_h + 20
+            self._place(305, 960, y, 876, 36)
+            y += 36 + 20
+            self._place(310, 960, y, 876, 40)
+            y += 40 + 20
+            self._place(311, 960, y, 876, 40)
             for control_id in (312, 313, 314):
                 self._hide(control_id)
-            self._place(317, 960, 608, 880, 72)
-            self._place(306, 960, 700, 226, 78)
-            self._place(308, 1212, 700, 240, 78)
-            self._place(318, 1478, 700, 264, 78)
-            self._place(319, 960, 792, 880, 36)
+            y += 40 + 20
+            self._place(317, 960, y, 876, 72)
+            y += 72 + 16
+            # Play 113, gap 13, Trailer 120, gap 13, Watchlist 132. All doubled.
+            self._place(306, 960, y, 226, 78)
+            self._place(308, 1212, y, 240, 78)
+            self._place(318, 1478, y, 264, 78)
+            self._place(319, 960, y + 78 + 28, 876, 36)
         elif name == "brands":
             # genreGuide() is moveTo(220,356) quadTo(480,500,740,356), doubled.
             slots = ((411, 743), (654, 812), (898, 849), (1141, 853), (1384, 825), (1627, 763))
@@ -369,6 +387,8 @@ class SmoothWindow(xbmcgui.WindowXML):
         self.getControl(205).setVisible(True)
         self._place(205, 1606, 862, 288, 72)
         self.getControl(205).setLabel("Resume")
+        self.getControl(206).setVisible(True)
+        self._place(206, 1606, 952, 288, 56)
         self.getControl(206).setLabel("18 min left")
         _settle()
         xbmc.executebuiltin("TakeScreenshot(%s/continue.png,false)" % folder)
@@ -390,12 +410,44 @@ def _settle():
     xbmc.sleep(600)
 
 
-def _circle(src):
-    """Center-crop artwork into one circle so the picture and the ring are the same edge."""
+def _content_square(image):
+    """Square crop of the picture. A dark margin or leftover glyph pixels must not ride along."""
+    gray = image.convert("L")
+    width, height = gray.size
+    pixels = gray.load()
+    step = max(1, width // 400)
+
+    def fraction(along_row, index):
+        count = hits = 0
+        limit = width if along_row else height
+        for position in range(0, limit, step):
+            count += 1
+            value = pixels[position, index] if along_row else pixels[index, position]
+            if value > 36:
+                hits += 1
+        return hits / count if count else 0
+
+    rows = [y for y in range(height) if fraction(True, y) >= 0.08]
+    cols = [x for x in range(width) if fraction(False, x) >= 0.08]
+    if not rows or not cols:
+        side = min(width, height)
+        left = (width - side) // 2
+        top = (height - side) // 2
+        return image.crop((left, top, left + side, top + side))
+    cx = (cols[0] + cols[-1]) / 2.0
+    cy = (rows[0] + rows[-1]) / 2.0
+    side = int(min(width, height, max(cols[-1] - cols[0], rows[-1] - rows[0])))
+    left = int(max(0, min(width - side, cx - side / 2.0)))
+    top = int(max(0, min(height - side, cy - side / 2.0)))
+    return image.crop((left, top, left + side, top + side))
+
+
+def _circle(src, title="", meta=""):
+    """One circle. TitleOrb's scrim is painted into the home image; there is no second ring."""
     if not src or not os.path.isfile(src):
         return src
     try:
-        from PIL import Image, ImageDraw
+        from PIL import Image, ImageDraw, ImageFont
     except ImportError:
         return src
     folder = os.environ.get("KODIDISNEY_SHOTS", "/tmp/kodidisney-shots")
@@ -403,22 +455,87 @@ def _circle(src):
         os.makedirs(folder)
     except OSError:
         pass
-    dest = os.path.join(folder, "circle-%s.png" % os.path.basename(src))
-    image = Image.open(src).convert("RGBA")
-    side = min(image.size)
-    left = (image.width - side) // 2
-    top = max(0, (image.height - side) // 2 - int(side * 0.04))
-    image = image.crop((left, top, left + side, min(image.height, top + side)))
-    if image.size[0] != image.size[1]:
-        side = min(image.size)
-        image = image.crop((0, 0, side, side))
-    image = image.resize((800, 800), Image.Resampling.LANCZOS)
-    mask = Image.new("L", (800, 800), 0)
-    # Inset so a source file's own circular edge or a leftover glyph is cut off.
-    ImageDraw.Draw(mask).ellipse((36, 36, 763, 763), fill=255)
-    image.putalpha(mask)
+    dest = os.path.join(folder, "circle-%s-%s.png" % (os.path.basename(src), "orb" if title else "plain"))
+    size = 1000
+    image = _content_square(Image.open(src).convert("RGBA")).resize((size, size), Image.Resampling.LANCZOS)
+    if title or meta:
+        shade_h = int(size * 235 / 500)
+        shade = Image.new("RGBA", (size, shade_h), (0, 0, 0, 0))
+        draw_shade = ImageDraw.Draw(shade)
+        for y in range(shade_h):
+            t = y / float(max(1, shade_h - 1))
+            if t < 0.33:
+                alpha = int(0x33 * (t / 0.33))
+            elif t < 0.66:
+                alpha = int(0x33 + (0xDD - 0x33) * ((t - 0.33) / 0.33))
+            else:
+                alpha = int(0xDD + (0xEE - 0xDD) * ((t - 0.66) / 0.34))
+            draw_shade.line([(0, y), (size, y)], fill=(0, 0, 0, max(0, min(255, alpha))))
+        image.alpha_composite(shade, (0, size - shade_h))
+        font_path = os.path.join(
+            os.path.dirname(os.path.dirname(__file__)),
+            "skins",
+            "Default",
+            "fonts",
+            "NotoSerifDisplay-Regular.ttf",
+        )
+        draw = ImageDraw.Draw(image)
+        _draw_slot(draw, title, font_path, int(69 * size / 500), int(326 * size / 500), int(362 * size / 500), int(86 * size / 500), int(34 * size / 500))
+        _draw_slot(draw, meta, font_path, int(85 * size / 500), int(414 * size / 500), int(330 * size / 500), int(30 * size / 500), int(14 * size / 500))
+    big = size * 4
+    circle = Image.new("L", (big, big), 0)
+    ImageDraw.Draw(circle).ellipse((0, 0, big - 1, big - 1), fill=255)
+    image.putalpha(circle.resize((size, size), Image.Resampling.LANCZOS))
     image.save(dest)
     return dest
+
+
+def _draw_slot(draw, text, font_path, x, y, width, height, size):
+    from PIL import ImageFont
+
+    text = (text or "").strip()
+    if not text or not os.path.isfile(font_path):
+        return
+    font_size = max(12, int(size))
+    font = ImageFont.truetype(font_path, font_size)
+    while font_size > 12:
+        bbox = font.getbbox(text)
+        if bbox[2] - bbox[0] <= width - 8 and bbox[3] - bbox[1] <= height - 4:
+            break
+        font_size -= 1
+        font = ImageFont.truetype(font_path, font_size)
+    bbox = font.getbbox(text)
+    tx = x + (width - (bbox[2] - bbox[0])) // 2 - bbox[0]
+    ty = y + (height - (bbox[3] - bbox[1])) // 2 - bbox[1]
+    draw.text((tx, ty), text, font=font, fill=(242, 237, 226, 255))
+
+
+def _block_height(text, width, px=32):
+    """Line height matches TvUi description text (16px plus 4px spacing), doubled."""
+    from PIL import ImageFont
+
+    font_path = "/usr/share/fonts/truetype/noto/NotoSans-Regular.ttf"
+    if not text:
+        return 48
+    if not os.path.isfile(font_path):
+        return 160
+    font = ImageFont.truetype(font_path, px)
+    words = text.split()
+    lines = []
+    current = ""
+    for word in words:
+        trial = word if not current else current + " " + word
+        if font.getbbox(trial)[2] <= width:
+            current = trial
+        else:
+            if current:
+                lines.append(current)
+            current = word
+    if current:
+        lines.append(current)
+    line_h = px + 8
+    # TvUi clamps the description viewport to 128px on the 540 stage.
+    return min(256, max(line_h, len(lines) * line_h + 8))
 
 
 def _home_titles(client):

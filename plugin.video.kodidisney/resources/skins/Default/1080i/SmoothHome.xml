@@ -97,8 +97,8 @@
         <top>70</top>
         <width>600</width>
         <height>600</height>
-        <texture>circle_mask.png</texture>
-        <aspectratio>stretch</aspectratio>
+        <texture>blank.png</texture>
+        <visible>false</visible>
       </control>
       <control type="label" id="132">
         <left>460</left>
@@ -419,7 +419,8 @@
         <top>40</top>
         <width>680</width>
         <height>680</height>
-        <texture>circle_mask.png</texture>
+        <texture>blank.png</texture>
+        <visible>false</visible>
       </control>
       <control type="label" id="203">
         <left>360</left>
@@ -494,7 +495,8 @@
         <top>180</top>
         <width>640</width>
         <height>640</height>
-        <texture>circle_mask.png</texture>
+        <texture>blank.png</texture>
+        <visible>false</visible>
       </control>
       <control type="label" id="303">
         <left>780</left>
@@ -640,7 +642,7 @@
         <font>font12</font>
         <textcolor>FFF2EDE2</textcolor>
         <focusedcolor>FFF16059</focusedcolor>
-        <align>left</align>
+        <align>center</align>
         <textoffsetx>0</textoffsetx>
         <onright>308</onright>
         <onup>311</onup>
@@ -652,15 +654,13 @@
         <top>720</top>
         <width>250</width>
         <height>72</height>
-        <label></label>
+        <label>Trailer</label>
         <font>font12</font>
         <align>center</align>
         <onleft>306</onleft>
         <onright>318</onright>
-        <label>Trailer</label>
         <textcolor>FFF2EDE2</textcolor>
         <focusedcolor>FFF16059</focusedcolor>
-        <align>left</align>
         <texturefocus>-</texturefocus>
         <texturenofocus>-</texturenofocus>
       </control>
@@ -676,7 +676,6 @@
         <label>Watchlist</label>
         <textcolor>FFF2EDE2</textcolor>
         <focusedcolor>FFF16059</focusedcolor>
-        <align>left</align>
         <texturefocus>-</texturefocus>
         <texturenofocus>-</texturenofocus>
       </control>
