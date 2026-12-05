@@ -1,3 +1,8 @@
+0.2.7
+- Read the same add-on profile and session file from RunScript as from the plugin entry.
+- Build hero, poster, and profile-picture URLs the way the Android app does, as public https links.
+- Write each failed Disney request to the Kodi log and show a notification.
+
 0.2.6
 - Finish the plugin directory before opening the window. RunScript starts the UI after Kodi drops the busy dialog.
 - If that window still does not activate, close it and show a notification instead of waiting forever.

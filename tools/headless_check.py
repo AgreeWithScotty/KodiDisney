@@ -130,7 +130,7 @@ def install_stubs(profile):
     xbmcplugin.setContent = set_content
 
     xbmcaddon = types.ModuleType("xbmcaddon")
-    xbmcaddon.Addon = lambda: Addon(profile)
+    xbmcaddon.Addon = lambda addon_id="": Addon(profile)
 
     xbmcvfs = types.ModuleType("xbmcvfs")
     xbmcvfs.translatePath = lambda path: path
@@ -327,6 +327,7 @@ def main():
     http_error_is_visible()
     directory_call_does_not_open_the_window(profile)
     refused_window_returns(profile)
+    artwork_and_avatar_follow_android()
 
 
 def otp_redeem_shape():
@@ -726,6 +727,92 @@ def refused_window_returns(profile):
         raise SystemExit("refused path notes: %s" % notes)
     print("== refused window returns ==")
     print(" ", " | ".join(notes))
+
+
+def artwork_and_avatar_follow_android():
+    import tempfile
+
+    from resources.lib.disney import Client, _artwork, _poster
+
+    hero_node = {
+        "visuals": {
+            "artwork": {
+                "standard": {
+                    "background": {"1.78": {"imageId": "HERO_ID"}},
+                    "tile": {"0.71": {"imageId": "POSTER_ID"}},
+                }
+            }
+        }
+    }
+    hero = _artwork(hero_node)
+    poster = _poster(hero_node)
+    if hero != "https://disney.images.edge.bamgrid.com/ripcut-delivery/v2/variant/disney/HERO_ID/scale?width=1200":
+        raise SystemExit("hero %s" % hero)
+    if poster != "https://disney.images.edge.bamgrid.com/ripcut-delivery/v2/variant/disney/POSTER_ID/scale?width=320":
+        raise SystemExit("poster %s" % poster)
+    direct = {"visuals": {"artwork": {"standard": {"background": {"1.78": {"url": "https://images.example.test/hero.jpg"}}}}}}
+    if _artwork(direct) != "https://images.example.test/hero.jpg":
+        raise SystemExit("direct hero")
+    calls = []
+
+    def transport(url, payload, headers):
+        calls.append(url)
+        if "avatar/v1.9/batch" in url:
+            return {
+                "data": {
+                    "Avatars": {
+                        "avatars": [
+                            {
+                                "avatarId": "ava-1",
+                                "image": {"tile": {"1.00": {"avatar": {"default": {"url": "https://images.example.test/avatar"}}}}},
+                            }
+                        ]
+                    }
+                }
+            }
+        return {
+            "data": {
+                "me": {
+                    "account": {
+                        "id": "acct",
+                        "activeProfile": {"id": "prof"},
+                        "profiles": [
+                            {
+                                "id": "prof",
+                                "name": "Home",
+                                "attributes": {
+                                    "avatar": {"id": "ava-1"},
+                                    "languagePreferences": {"appLanguage": "en"},
+                                    "kidsModeEnabled": False,
+                                    "parentalControls": {"isPinProtected": False},
+                                },
+                            }
+                        ],
+                    },
+                    "activeSession": {
+                        "location": {"countryCode": "US"},
+                        "preferredMaturityRating": {"impliedMaturityRating": 1830},
+                    },
+                }
+            }
+        }
+
+    folder = tempfile.mkdtemp(prefix="kodidisney-avatar-")
+    client = Client(folder, transport=transport)
+    client.save_session("test-access-token", "test-refresh-token")
+    image = client.avatar_image()
+    if image != "https://images.example.test/avatar/scale?width=900":
+        raise SystemExit("avatar %s" % image)
+    batch = [url for url in calls if "avatar/v1.9/batch" in url]
+    expected = (
+        "https://disney.api.edge.bamgrid.com/avatar/v1.9/batch?language=en"
+        "&country_code=US&audience=k-false,l-true&maturity=1830&avatarIds=ava-1"
+    )
+    if batch != [expected]:
+        raise SystemExit("avatar url %s" % batch)
+    print("== artwork and avatar ==")
+    print(" hero", hero)
+    print(" avatar", image)
 
 
 if __name__ == "__main__":

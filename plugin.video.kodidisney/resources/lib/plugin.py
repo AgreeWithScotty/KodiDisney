@@ -18,7 +18,7 @@ def run(argv, transport=None):
     handle = int(argv[1])
     query = argv[2][1:] if len(argv) > 2 and argv[2].startswith("?") else ""
     params = dict(urllib.parse.parse_qsl(query))
-    addon = xbmcaddon.Addon()
+    addon = xbmcaddon.Addon("plugin.video.kodidisney")
     profile = xbmcvfs.translatePath(addon.getAddonInfo("profile"))
     quality = addon.getSetting("quality") or "regular"
     client = Client(profile, transport=transport, quality=quality)
@@ -59,14 +59,13 @@ def run(argv, transport=None):
         else:
             xbmcplugin.endOfDirectory(handle, succeeded=False)
     except DisneyError as error:
-        xbmc.log(error.log_line(), xbmc.LOGERROR)
-        xbmcgui.Dialog().ok("Smooth Disney+", error.dialog_text())
+        xbmcgui.Dialog().notification("Smooth Disney+", (error.dialog_text() or "Disney+ request failed.")[:90], xbmcgui.NOTIFICATION_INFO, 6000)
         xbmcplugin.endOfDirectory(handle, succeeded=False)
 
 
 def launch_window():
     """Open the UI from RunScript, outside a plugin:// directory call."""
-    addon = xbmcaddon.Addon()
+    addon = xbmcaddon.Addon("plugin.video.kodidisney")
     profile = xbmcvfs.translatePath(addon.getAddonInfo("profile"))
     quality = addon.getSetting("quality") or "regular"
     client = Client(profile, quality=quality)

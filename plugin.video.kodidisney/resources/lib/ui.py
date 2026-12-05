@@ -120,6 +120,7 @@ class SmoothWindow(xbmcgui.WindowXML):
             return
         if self.client and self.client.load_session():
             self._show("menu")
+            self._load_avatar()
         else:
             self._show("signin")
 
@@ -261,10 +262,30 @@ class SmoothWindow(xbmcgui.WindowXML):
             self.getControl(control_id).setLabel(label)
             self.getControl(control_id).setVisible(bool(label))
 
+    def _load_avatar(self):
+        try:
+            image = self.client.avatar_image()
+        except DisneyError as error:
+            _surface(error)
+            return
+        if image.startswith("https://"):
+            self.getControl(130).setImage(image, False)
+        else:
+            _surface(DisneyError("profile_avatar", api_message="Profile picture did not load."))
+
     def _open_home(self):
-        items = self._mock if self.showcase else _safe_rows(lambda: _home_titles(self.client))
+        if self.showcase:
+            items = self._mock
+        else:
+            try:
+                items = _home_titles(self.client)
+            except DisneyError as error:
+                _surface(error)
+                self._note("Disney+ did not return a rail.")
+                return
         if not items:
             self._note("Disney+ did not return a rail.")
+            _surface(DisneyError("home", api_message="Disney+ did not return a rail."))
             return
         self._apply_hero(items[0])
         self._fill_home(items[1:7] or items[:6])
@@ -290,8 +311,12 @@ class SmoothWindow(xbmcgui.WindowXML):
             return
         if not text:
             return
-        items = _safe_rows(lambda: self.client.search(text))
-        self._fill_search(items)
+        try:
+            items = self.client.search(text)
+        except DisneyError as error:
+            _surface(error)
+            return
+        self._fill_search(items or [])
         self._show("search")
 
     def _play_trailer(self):
@@ -617,11 +642,28 @@ def _home_titles(client):
     return client.rail(rails[0]["set_id"])
 
 
+def _surface(error):
+    """Warning in kodi.log, and a notification so a failed request is not a blank screen."""
+    try:
+        xbmc.log(error.log_line(), getattr(xbmc, "LOGWARNING", 2))
+    except Exception:
+        pass
+    try:
+        xbmcgui.Dialog().notification(
+            "Smooth Disney+",
+            (error.dialog_text() or "Disney+ request failed.")[:90],
+            xbmcgui.NOTIFICATION_INFO,
+            6000,
+        )
+    except Exception:
+        pass
+
+
 def _safe_rows(fn):
     try:
         return fn() or []
     except DisneyError as error:
-        xbmc.log(error.log_line(), xbmc.LOGERROR)
+        _surface(error)
         return []
 
 

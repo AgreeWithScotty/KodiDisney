@@ -51,7 +51,9 @@ REFRESH = (
 )
 PROFILES = (
     "query AppProfiles { me { account { id activeProfile { id } profiles { id name "
-    "attributes { kidsModeEnabled parentalControls { isPinProtected } } } } } }"
+    "attributes { avatar { id } languagePreferences { appLanguage } kidsModeEnabled "
+    "parentalControls { isPinProtected } } } } activeSession { location { countryCode } "
+    "preferredMaturityRating { impliedMaturityRating } } } }"
 )
 SWITCH = (
     "mutation switchProfile($input: SwitchProfileInput!) { "
@@ -164,6 +166,21 @@ def _api_fields(data):
     return "", ""
 
 
+def _warn(error):
+    """One warning line per failed Disney request. Tokens stay redacted."""
+    try:
+        import xbmc
+    except ImportError:
+        return
+    xbmc.log(error.log_line(), getattr(xbmc, "LOGWARNING", 2))
+
+
+def _fail(stage, **kwargs):
+    error = DisneyError(stage, **kwargs)
+    _warn(error)
+    raise error
+
+
 def urllib_transport(url, payload, headers):
     method = "GET" if payload is None else "POST"
     raw = None if payload is None else json.dumps(payload, separators=(",", ":")).encode("utf-8")
@@ -173,7 +190,7 @@ def urllib_transport(url, payload, headers):
         status = response.status
         body = response.read()
     except Exception as error:
-        raise DisneyError("network", method=method, url=redact_url(url), api_message=redact_text(str(error))[:180])
+        _fail("network", method=method, url=redact_url(url), api_message=redact_text(str(error))[:180])
     text = body.decode("utf-8", "replace")
     redacted = redact_text(text)
     safe_url = redact_url(url)
@@ -183,7 +200,7 @@ def urllib_transport(url, payload, headers):
         data = None
     code, message = _api_fields(data) if isinstance(data, dict) else ("", "")
     if status < 200 or status >= 300 or code or (isinstance(data, dict) and data.get("errors")):
-        raise DisneyError(
+        _fail(
             "http",
             status=status,
             method=method,
@@ -194,7 +211,7 @@ def urllib_transport(url, payload, headers):
             headers=redact_headers(headers) if 400 <= status < 500 else None,
         )
     if data is None:
-        raise DisneyError("json", status=status, method=method, url=safe_url, body=redacted)
+        _fail("json", status=status, method=method, url=safe_url, body=redacted)
     return data
 
 
@@ -205,6 +222,8 @@ class Client(object):
         self.quality = quality if quality in ("regular", "high") else "regular"
         self._device = None
         self._refreshed = False
+        self._avatar_region = ""
+        self._avatar_maturity = ""
 
     def _session_path(self):
         return self.profile / "session.json"
@@ -272,7 +291,7 @@ class Client(object):
         except DisneyError:
             raise
         except Exception as error:
-            raise DisneyError("network", method="POST" if payload is not None else "GET", url=redact_url(url), api_message=redact_text(str(error))[:180])
+            _fail("network", method="POST" if payload is not None else "GET", url=redact_url(url), api_message=redact_text(str(error))[:180])
 
     def _tokens(self, response):
         try:
@@ -280,9 +299,9 @@ class Client(object):
             access = token["accessToken"]
             refresh = token["refreshToken"]
         except (KeyError, TypeError):
-            raise DisneyError("token")
+            _fail("token")
         if not access or not refresh:
-            raise DisneyError("token")
+            _fail("token")
         return access, refresh
 
     def _tokens_if_present(self, response, access, refresh):
@@ -339,13 +358,13 @@ class Client(object):
         try:
             accepted = data["data"]["requestOtp"]["accepted"]
         except (KeyError, TypeError):
-            raise DisneyError("code")
+            _fail("code")
         if not accepted:
-            raise DisneyError("code")
+            _fail("code")
 
     def confirm_code(self, email, code):
         if not self._device:
-            raise DisneyError("code")
+            _fail("code")
         # Android sends the typed code as a string, including any leading zeros.
         passcode = str(code).strip()
         authenticated = self._request(
@@ -361,10 +380,10 @@ class Client(object):
             action = authenticated["data"]["authenticateWithOtp"]
             grant = action.get("actionGrant") or ""
         except (KeyError, TypeError):
-            raise DisneyError("verify")
+            _fail("verify")
         if not grant:
             reason = "Disney+ asked for an extra security check" if action.get("securityAction") else "Disney+ did not return a sign-in grant"
-            raise DisneyError("verify", api_message=reason)
+            _fail("verify", api_message=reason)
         login = self._request(
             ACCOUNT_GRAPH,
             {
@@ -388,7 +407,7 @@ class Client(object):
     def access_token(self):
         session = self.load_session()
         if not session:
-            raise DisneyError("session")
+            _fail("session")
         access = session["accessToken"]
         if _token_fresh(access) or self._refreshed:
             return access
@@ -402,7 +421,7 @@ class Client(object):
     def refresh(self):
         session = self.load_session()
         if not session:
-            raise DisneyError("session")
+            _fail("session")
         data = self._request(
             DEVICE_GRAPH,
             {
@@ -437,22 +456,84 @@ class Client(object):
             {"operationName": "AppProfiles", "query": PROFILES, "variables": {}},
         )
         try:
-            account = data["data"]["me"]["account"]
+            me = data["data"]["me"]
+            account = me["account"]
             rows = account["profiles"]
         except (KeyError, TypeError):
-            raise DisneyError("profiles")
+            _fail("profiles")
+        session = me.get("activeSession") if isinstance(me.get("activeSession"), dict) else {}
+        location = session.get("location") if isinstance(session.get("location"), dict) else {}
+        rating = session.get("preferredMaturityRating") if isinstance(session.get("preferredMaturityRating"), dict) else {}
+        self._avatar_region = location.get("countryCode") or ""
+        maturity = rating.get("impliedMaturityRating")
+        if isinstance(maturity, bool):
+            self._avatar_maturity = ""
+        elif isinstance(maturity, int) or (isinstance(maturity, float) and maturity == int(maturity)):
+            self._avatar_maturity = str(int(maturity))
+        elif isinstance(maturity, str):
+            self._avatar_maturity = maturity
+        else:
+            self._avatar_maturity = ""
         profiles = []
         for row in rows:
-            controls = ((row.get("attributes") or {}).get("parentalControls") or {})
+            attrs = row.get("attributes") if isinstance(row.get("attributes"), dict) else {}
+            controls = attrs.get("parentalControls") if isinstance(attrs.get("parentalControls"), dict) else {}
+            avatar = attrs.get("avatar") if isinstance(attrs.get("avatar"), dict) else {}
+            language = attrs.get("languagePreferences") if isinstance(attrs.get("languagePreferences"), dict) else {}
             profiles.append(
                 {
                     "id": row.get("id") or "",
                     "name": row.get("name") or "Profile",
                     "pin": bool(controls.get("isPinProtected")),
+                    "avatar_id": avatar.get("id") or "",
+                    "language": language.get("appLanguage") or "",
+                    "kids": bool(attrs.get("kidsModeEnabled")),
                 }
             )
         active = (account.get("activeProfile") or {}).get("id") or ""
         return profiles, active
+
+    def avatar_image(self):
+        """Public https avatar. Same batch URL and /scale?width=900 suffix as Smooth-Dis."""
+        profiles, active = self.profiles()
+        row = None
+        for item in profiles:
+            if item["id"] == active:
+                row = item
+                break
+        if row is None and profiles:
+            row = profiles[0]
+        if not row:
+            return ""
+        avatar_id = row.get("avatar_id") or ""
+        language = row.get("language") or ""
+        region = self._avatar_region or ""
+        maturity = self._avatar_maturity or ""
+        if not re.fullmatch(r"[A-Za-z0-9_-]{1,200}", avatar_id):
+            return ""
+        if not re.fullmatch(r"[A-Za-z]{2}", region):
+            return ""
+        if not re.fullmatch(r"[A-Za-z-]{2,20}", language):
+            return ""
+        if not re.fullmatch(r"[0-9]{1,6}", maturity):
+            return ""
+        kids = "true" if row.get("kids") else "false"
+        url = (
+            "https://disney.api.edge.bamgrid.com/avatar/v1.9/batch?language=%s"
+            "&country_code=%s&audience=k-%s,l-true&maturity=%s&avatarIds=%s"
+            % (language, region, kids, maturity, avatar_id)
+        )
+        data = self._authed(url)
+        items = (((data.get("data") or {}).get("Avatars") or {}).get("avatars")) or []
+        if not isinstance(items, list):
+            return ""
+        for item in items:
+            if not isinstance(item, dict) or item.get("avatarId") != avatar_id:
+                continue
+            image = _nested(item, ("image", "tile", "1.00", "avatar", "default", "url"))
+            if isinstance(image, str) and image.startswith("https://"):
+                return image + "/scale?width=900"
+        return ""
 
     def switch_profile(self, profile_id, pin=None):
         variables = {"input": {"profileId": profile_id}}
@@ -469,7 +550,7 @@ class Client(object):
         """Browse uses the profile token, which switchProfile rotates into place."""
         session = self.load_session()
         if not session:
-            raise DisneyError("session")
+            _fail("session")
         if session.get("profileId"):
             return session["profileId"]
         profiles, active = self.profiles()
@@ -493,14 +574,14 @@ class Client(object):
         try:
             page_id = _browse_page(link["data"]["deeplink"])
         except (KeyError, TypeError):
-            raise DisneyError("home")
+            _fail("home")
         if not page_id:
-            raise DisneyError("home")
+            _fail("home")
         page = self._authed(_page_url(page_id))
         try:
             return rails(page["data"]["page"])
         except (KeyError, TypeError):
-            raise DisneyError("home")
+            _fail("home")
 
     def rail(self, set_id):
         self.ensure_profile()
@@ -511,13 +592,13 @@ class Client(object):
     def search(self, query):
         text = (query or "").strip()
         if not text or len(text) > 200:
-            raise DisneyError("search")
+            _fail("search")
         self.ensure_profile()
         data = self._authed(EXPLORE + "/search?query=" + urllib.parse.quote(text))
         try:
             return titles(data["data"]["page"])
         except (KeyError, TypeError):
-            raise DisneyError("search")
+            _fail("search")
 
     def page(self, page_id):
         self.ensure_profile()
@@ -525,7 +606,7 @@ class Client(object):
         try:
             body = data["data"]["page"]
         except (KeyError, TypeError):
-            raise DisneyError("page")
+            _fail("page")
         found = titles(body)
         return found or rails(body)
 
@@ -549,9 +630,9 @@ class Client(object):
         try:
             manifest = data["stream"]["sources"][0]["complete"]["url"]
         except (KeyError, IndexError, TypeError):
-            raise DisneyError("playback")
+            _fail("playback")
         if not manifest.startswith("https://"):
-            raise DisneyError("playback")
+            _fail("playback")
         return {"manifest": manifest, "license": LICENSE_URL, "access": self.access_token()}
 
 
@@ -628,12 +709,85 @@ def _plot(node):
 
 
 def _artwork(node):
-    return _art_urls(node)[0] if _art_urls(node) else ""
+    hero, _poster_url = _android_art(node)
+    if hero:
+        return hero
+    urls = _art_urls(node)
+    return urls[0] if urls else ""
 
 
 def _poster(node):
+    _hero, poster = _android_art(node)
+    if poster:
+        return poster
     urls = _art_urls(node)
     return urls[1] if len(urls) > 1 else (urls[0] if urls else "")
+
+
+def _android_art(node):
+    """Hero and poster the way UiData.image picks them, including imageId ripcut URLs."""
+    visuals = node.get("visuals") if isinstance(node, dict) else {}
+    artwork = visuals.get("artwork") if isinstance(visuals, dict) else {}
+    if not isinstance(artwork, dict):
+        artwork = {}
+    standard = artwork.get("standard") if isinstance(artwork.get("standard"), dict) else {}
+    hero = _image_slot(
+        standard,
+        ("background_details", "background", "hero_collection", "thumbnail", "tile"),
+        ("1.00", "1.33", "1.78"),
+        1200,
+    )
+    poster = _image_slot(
+        standard,
+        ("tile", "thumbnail", "watermark"),
+        ("0.71", "0.75", "0.80", "1.00", "1.78"),
+        320,
+    )
+    if not hero:
+        for name in ("hero", "brand", "up_next"):
+            group = artwork.get(name) if isinstance(artwork.get(name), dict) else {}
+            hero = _image_slot(group, ("background", "tile"), ("1.78", "1.00"), 1000)
+            if hero:
+                break
+    return hero, poster
+
+
+def _image_slot(standard, types, ratios, width):
+    if not isinstance(standard, dict):
+        return ""
+    for kind in types:
+        group = standard.get(kind)
+        if not isinstance(group, dict):
+            continue
+        for ratio in ratios:
+            image = group.get(ratio)
+            if not isinstance(image, dict):
+                continue
+            for key in ("url", "href"):
+                url = image.get(key)
+                if isinstance(url, str) and url.startswith("https://"):
+                    return url
+            image_id = image.get("imageId") or ""
+            if isinstance(image_id, str) and re.fullmatch(r"[A-Za-z0-9_-]{1,250}", image_id):
+                return (
+                    "https://disney.images.edge.bamgrid.com/ripcut-delivery/v2/variant/disney/%s/scale?width=%s"
+                    % (image_id, width)
+                )
+            default = image.get("default") if isinstance(image.get("default"), dict) else {}
+            nested = default.get("image") if isinstance(default.get("image"), dict) else {}
+            url = nested.get("url") or ""
+            if isinstance(url, str) and url.startswith("https://"):
+                return url
+    return ""
+
+
+def _nested(node, keys):
+    current = node
+    for key in keys:
+        if not isinstance(current, dict):
+            return ""
+        current = current.get(key)
+    return current or ""
 
 
 def _art_urls(node):
