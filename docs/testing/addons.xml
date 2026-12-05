@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <addons>
-<addon id="plugin.video.kodidisney" name="Smooth Disney+" version="0.2.5" provider-name="AgreeWithScotty">
+<addon id="plugin.video.kodidisney" name="Smooth Disney+" version="0.2.6" provider-name="AgreeWithScotty">
   <requires>
     <import addon="xbmc.python" version="3.0.1"/>
     <import addon="inputstream.adaptive" version="21.5.0"/>
@@ -9,6 +9,9 @@
   <extension point="xbmc.python.pluginsource" library="default.py">
     <provides>video</provides>
   </extension>
+  <extension point="xbmc.python.script" library="resources/lib/launch.py">
+    <provides>executable</provides>
+  </extension>
   <extension point="xbmc.addon.metadata">
     <summary lang="en_GB">Smooth Disney+</summary>
     <description lang="en_GB">Browse and play your own Disney+ library on Kodi 21.</description>
@@ -16,7 +19,7 @@
     <platform>all</platform>
     <license>GPL-3.0-only</license>
     <source>https://github.com/AgreeWithScotty/KodiDisney</source>
-    <news>0.2.5[CR]- Synopsis wraps inside its box and scrolls when it is taller than the viewport.</news>
+    <news>0.2.6[CR]- Open the window after the videos busy dialog closes, so a refused window cannot spin forever.</news>
     <assets>
       <icon>icon.png</icon>
       <fanart>fanart.jpg</fanart>
