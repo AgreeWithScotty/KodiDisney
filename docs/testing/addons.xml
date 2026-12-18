@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <addons>
-<addon id="plugin.video.kodidisney" name="Smooth Disney+" version="0.2.15" provider-name="AgreeWithScotty">
+<addon id="plugin.video.kodidisney" name="Smooth Disney+" version="0.2.16" provider-name="AgreeWithScotty">
   <requires>
     <import addon="xbmc.python" version="3.0.1"/>
     <import addon="inputstream.adaptive" version="21.5.0"/>
@@ -16,7 +16,7 @@
     <platform>all</platform>
     <license>GPL-3.0-only</license>
     <source>https://github.com/AgreeWithScotty/KodiDisney</source>
-    <news>0.2.15[CR]- The profile circle opens the chooser. Title art is a Kodi image under a static circle cutout. Episodes show numbers, seasons do not wrap, and play time is saved.</news>
+    <news>0.2.16[CR]- Disney calls reuse one TLS connection and gzip. Screens open on the first page, then stay cached. Artwork URLs are right-sized and are not cleared between titles.</news>
     <assets>
       <icon>icon.png</icon>
       <fanart>fanart.jpg</fanart>
