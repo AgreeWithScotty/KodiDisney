@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <addons>
-<addon id="plugin.video.kodidisney" name="Smooth Disney+" version="0.2.9" provider-name="AgreeWithScotty">
+<addon id="plugin.video.kodidisney" name="Smooth Disney+" version="0.2.10" provider-name="AgreeWithScotty">
   <requires>
     <import addon="xbmc.python" version="3.0.1"/>
     <import addon="inputstream.adaptive" version="21.5.0"/>
@@ -19,7 +19,7 @@
     <platform>all</platform>
     <license>GPL-3.0-only</license>
     <source>https://github.com/AgreeWithScotty/KodiDisney</source>
-    <news>0.2.9[CR]- Scrollable title rail, genre feeds, set pagination, offline continue watching, and playback telemetry.</news>
+    <news>0.2.10[CR]- Selecting a menu item opens that screen, and a failed open stays on the menu as text.</news>
     <assets>
       <icon>icon.png</icon>
       <fanart>fanart.jpg</fanart>
