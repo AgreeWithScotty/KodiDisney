@@ -149,8 +149,10 @@ def _playback_item(plan):
 
 
 def play_now(client, resource_id, row=None):
-    if not resource_id or not _widevine_ready():
+    if not resource_id:
         return
+    if not _widevine_ready():
+        raise DisneyError("playback", api_message="Widevine is not available, so playback cannot start.")
     plan = client.playback(resource_id)
     xbmc.Player().play(plan["manifest"], _playback_item(plan))
     _watch_progress(client, plan, row)

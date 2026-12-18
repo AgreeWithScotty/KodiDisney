@@ -3,6 +3,7 @@
 
 import os
 import threading
+import traceback
 
 import xbmc
 import xbmcaddon
@@ -104,6 +105,7 @@ class SmoothWindow(xbmcgui.WindowXML):
         self.opened = False
         self.finished = False
         self.brand_rows = []
+        self._click_from_button = None
 
     def close(self):
         self.finished = True
@@ -127,6 +129,12 @@ class SmoothWindow(xbmcgui.WindowXML):
             self._show("signin")
 
     def onClick(self, control_id):
+        # onAction runs after this returns. Remember the control so a Select
+        # that already clicked the button is not handled a second time.
+        self._click_from_button = control_id
+        self._guard(lambda: self._handle_click(control_id))
+
+    def _handle_click(self, control_id):
         self.exit_armed = False
         if control_id == 102:
             if sign_in(self.client):
@@ -159,7 +167,21 @@ class SmoothWindow(xbmcgui.WindowXML):
                 self._activate(self.results[index])
 
     def onAction(self, action):
+        self._guard(lambda: self._handle_action(action))
+
+    def _handle_action(self, action):
         action_id = action.getId()
+        # 7 Select/Enter, 100 mouse click, 401 touch. Buttons with a null
+        # texture sometimes move focus and never emit onClick.
+        if action_id in (7, 100, 401):
+            # onClick already ran for this press when the button emitted it.
+            # Focus may have moved to the new screen, so do not click again.
+            already = self._click_from_button
+            self._click_from_button = None
+            if already is None:
+                self._handle_click(self.getFocusId())
+            return
+        self._click_from_button = None
         if action_id in (9, 10, 92):
             self._back()
             return
@@ -172,6 +194,24 @@ class SmoothWindow(xbmcgui.WindowXML):
             if focus in dict(MENU):
                 self._move_mark(119, focus)
         self.exit_armed = False
+
+    def _guard(self, fn):
+        """Kodi drops exceptions raised from onClick and onAction."""
+        try:
+            fn()
+        except DisneyError as error:
+            _surface(error, self)
+        except Exception:
+            text = traceback.format_exc()
+            xbmc.log(text, getattr(xbmc, "LOGWARNING", 2))
+            line = text.strip().splitlines()[-1][:140]
+            self._note(line)
+            xbmcgui.Dialog().notification(
+                "Smooth Disney+",
+                line[:90],
+                xbmcgui.NOTIFICATION_ERROR,
+                7000,
+            )
 
     def _back(self):
         if self.view == "details":
@@ -283,12 +323,12 @@ class SmoothWindow(xbmcgui.WindowXML):
         try:
             image = self.client.avatar_image()
         except DisneyError as error:
-            _surface(error)
+            _surface(error, self)
             return
         if image.startswith("https://"):
             self.getControl(130).setImage(image, False)
         else:
-            _surface(DisneyError("profile_avatar", api_message="Profile picture did not load."))
+            _surface(DisneyError("profile_avatar", api_message="Profile picture did not load."), self)
 
     def _open_home(self):
         if self.showcase:
@@ -300,7 +340,7 @@ class SmoothWindow(xbmcgui.WindowXML):
                 raise DisneyError("home", api_message="Disney+ did not return a rail.")
             page = self.client.catalog_page("set", rails[0]["set_id"])
         except DisneyError as error:
-            _surface(error)
+            _surface(error, self)
             return
         self._open_rows(page["rows"], page["next"])
 
@@ -319,7 +359,7 @@ class SmoothWindow(xbmcgui.WindowXML):
             else:
                 rows = []
         except DisneyError as error:
-            _surface(error)
+            _surface(error, self)
             return
         self._open_rows(rows)
 
@@ -327,21 +367,21 @@ class SmoothWindow(xbmcgui.WindowXML):
         try:
             rows = list(self.client.brand_rows()) + list(self.client.genre_rows())
         except DisneyError as error:
-            _surface(error)
+            _surface(error, self)
             return
         self._open_rows(rows)
 
     def _open_rows(self, rows, nxt=None):
         rows = [row for row in rows or [] if row.get("title")]
         if not rows:
-            _surface(DisneyError("home", api_message="Disney+ did not return any titles."))
+            _surface(DisneyError("home", api_message="Disney+ did not return any titles."), self)
             return
         self.results = list(rows)
         self.page_next = nxt
-        self._apply_hero(self.results[0])
         self._fill_rail(self.results)
         self.origin = "menu"
         self._show("home")
+        self._apply_hero(self.results[0])
 
     def _fill_rail(self, rows):
         listing = self.getControl(700)
@@ -373,7 +413,7 @@ class SmoothWindow(xbmcgui.WindowXML):
             else:
                 page = self.client.catalog_page(nxt["kind"], nxt["ref"], nxt.get("offset") or 0)
         except DisneyError as error:
-            _surface(error)
+            _surface(error, self)
             self.page_next = None
             return
         self.page_next = page["next"]
@@ -404,7 +444,7 @@ class SmoothWindow(xbmcgui.WindowXML):
                     self._open_rows(rows)
                     return
         except DisneyError as error:
-            _surface(error)
+            _surface(error, self)
             return
         self.origin = self.view if self.view in ("home", "search", "brands") else "menu"
         self._apply_hero(item)
@@ -413,7 +453,7 @@ class SmoothWindow(xbmcgui.WindowXML):
     def _save_watchlist(self):
         item = self.hero or {}
         if item.get("save_page") is None or item.get("save_action") is None:
-            _surface(DisneyError("watchlist_update", api_message="This title has no watchlist action."))
+            _surface(DisneyError("watchlist_update", api_message="This title has no watchlist action."), self)
             return
         choice = xbmcgui.Dialog().select("Watchlist", ["Add to Watchlist", "Remove from Watchlist"])
         if choice < 0:
@@ -421,7 +461,7 @@ class SmoothWindow(xbmcgui.WindowXML):
         try:
             self.client.save_watchlist(item["save_page"], item["save_action"], choice == 0)
         except DisneyError as error:
-            _surface(error)
+            _surface(error, self)
             return
         xbmcgui.Dialog().notification(
             "Smooth Disney+",
@@ -448,7 +488,7 @@ class SmoothWindow(xbmcgui.WindowXML):
         try:
             items = self.client.search(text)
         except DisneyError as error:
-            _surface(error)
+            _surface(error, self)
             return
         self._open_rows(items or [])
 
@@ -563,7 +603,10 @@ class SmoothWindow(xbmcgui.WindowXML):
         if not resource:
             self._note("This title has no play action.")
             return
-        play_now(self.client, resource, self.hero)
+        try:
+            play_now(self.client, resource, self.hero)
+        except DisneyError as error:
+            _surface(error, self)
 
     def _move_mark(self, mark_id, button_id):
         button = self.getControl(button_id)
@@ -783,18 +826,21 @@ def _home_titles(client):
     return client.rail(rails[0]["set_id"])
 
 
-def _surface(error):
-    """Warning in kodi.log, and a notification so a failed request is not a blank screen."""
+def _surface(error, window=None):
+    """Warning in kodi.log, a toast, and a line on the window that stays put."""
+    text = " ".join((error.dialog_text() or "Disney+ request failed.").split())
     try:
         xbmc.log(error.log_line(), getattr(xbmc, "LOGWARNING", 2))
     except Exception:
         pass
+    if window is not None:
+        window._note(text[:140])
     try:
         xbmcgui.Dialog().notification(
             "Smooth Disney+",
-            (error.dialog_text() or "Disney+ request failed.")[:90],
-            xbmcgui.NOTIFICATION_INFO,
-            6000,
+            text[:90],
+            xbmcgui.NOTIFICATION_ERROR,
+            7000,
         )
     except Exception:
         pass

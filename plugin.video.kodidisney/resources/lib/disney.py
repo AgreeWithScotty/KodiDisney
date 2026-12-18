@@ -117,7 +117,7 @@ class DisneyError(Exception):
             parts.append(str(self.code))
         if self.api_message:
             parts.append(self.api_message)
-        return "\n".join(parts) or "Disney+ did not accept that request."
+        return " ".join(parts)[:180] or "Disney+ did not accept that request."
 
 
 def redact_text(text):

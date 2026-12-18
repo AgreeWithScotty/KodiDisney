@@ -1,3 +1,8 @@
+0.2.10
+- Select, mouse click, and touch activate the focused menu item even when the button does not emit a click.
+- A Disney error while opening For You, Disney+, Hulu, ESPN, Watchlist, or Continue Watching stays on the menu in red and as a notification, with the traceback in kodi.log.
+- The same guard covers the title rail, details, and Play.
+
 0.2.9
 - The home rail is a scrolling list, so a full Disney row is not cut off at six titles.
 - Genres combine the movies and series collections that share a name.
