@@ -8,6 +8,7 @@ made later by inputstream.adaptive. This module does not handle CDM data.
 
 import base64
 import gzip
+import hashlib
 import http.client
 import json
 import re
@@ -20,6 +21,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 import zlib
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 CLIENT = "disney-svod-3d9324fc"
@@ -175,11 +177,12 @@ class _PoolResponse(object):
 
 
 class ConnectionPool(object):
-    """One idle TLS socket per host. A handshake timeout opens the next socket with IPv4."""
+    """One idle socket per host. IPv4 is first, and the next call reuses that socket."""
 
     def __init__(self):
         self._lock = threading.Lock()
         self._idle = {}
+        self._mode = {}
 
     def connect(self, scheme, host, port, timeout, ipv4):
         if scheme == "http":
@@ -188,7 +191,8 @@ class ConnectionPool(object):
             return _IPv4HTTPSConnection(host, port, timeout=timeout)
         return http.client.HTTPSConnection(host, port, timeout=timeout)
 
-    def exchange(self, request, timeout, ipv4=False):
+    def exchange(self, request, timeout, ipv4=None):
+        """ipv4 is ignored when a live socket exists, so a later False cannot miss it."""
         parts = urllib.parse.urlsplit(request.full_url)
         host = parts.hostname
         port = parts.port or (443 if parts.scheme == "https" else 80)
@@ -199,33 +203,61 @@ class ConnectionPool(object):
         for key, value in request.header_items():
             headers[key] = value
         headers["Connection"] = "keep-alive"
-        if not any(key.lower() == "accept-encoding" for key in headers):
-            headers["Accept-Encoding"] = "gzip, deflate"
-        key = (parts.scheme, host, port, bool(ipv4))
-        last = None
-        for _stale in range(2):
-            conn = self._borrow(key, parts.scheme, host, port, timeout, ipv4)
+        headers["Accept-Encoding"] = "gzip, deflate"
+        key = (parts.scheme, host, port)
+        mode = self._mode_for(key)
+        started = time.time()
+        conn, reused = self._borrow(key)
+        opened = not reused
+        if opened:
             try:
-                conn.request(request.get_method(), path, body=request.data, headers=headers)
-                response = conn.getresponse()
-                raw = response.read()
-                raw = _decode_body(raw, response.getheader("Content-Encoding"))
-                status = response.status
-                self._recycle(key, conn)
-                return _PoolResponse(status, raw)
-            except Exception as error:
-                self._discard(key, conn)
-                last = error
-                if not _transient(error):
+                conn = self.connect(parts.scheme, host, port, timeout, mode == "ipv4")
+            except OSError:
+                if mode != "ipv4":
                     raise
-        raise last
+                mode = "dual"
+                self._set_mode(key, mode)
+                conn = self.connect(parts.scheme, host, port, timeout, False)
+        try:
+            conn.request(request.get_method(), path, body=request.data, headers=headers)
+            response = conn.getresponse()
+            raw = _decode_body(response.read(), response.getheader("Content-Encoding"))
+            status = response.status
+            self._recycle(key, conn)
+            self._set_mode(key, mode)
+            _log_info(
+                "Smooth Disney+ %s %s %dms %s %s"
+                % (
+                    request.get_method(),
+                    _log_target(request.full_url),
+                    int((time.time() - started) * 1000),
+                    mode,
+                    "reused" if reused else "new",
+                )
+            )
+            return _PoolResponse(status, raw)
+        except Exception as error:
+            self._discard(key, conn)
+            if not _transient(error):
+                raise
+            if mode == "ipv4" and _no_ipv4(error):
+                self._set_mode(key, "dual")
+            raise
 
-    def _borrow(self, key, scheme, host, port, timeout, ipv4):
+    def _mode_for(self, key):
+        with self._lock:
+            return self._mode.get(key, "ipv4")
+
+    def _set_mode(self, key, mode):
+        with self._lock:
+            self._mode[key] = mode
+
+    def _borrow(self, key):
         with self._lock:
             pile = self._idle.get(key)
             if pile:
-                return pile.pop()
-        return self.connect(scheme, host, port, timeout, ipv4)
+                return pile.pop(), True
+        return None, False
 
     def _recycle(self, key, conn):
         with self._lock:
@@ -265,33 +297,93 @@ def _decode_body(raw, encoding):
 _POOL = ConnectionPool()
 
 
-def _urlopen(request, timeout, ipv4=False):
+def _no_ipv4(error):
+    text = str(error).lower()
+    return "no ipv4" in text or "nodename nor servname" in text or "name or service not known" in text or "gaierror" in text
+
+
+def _log_target(url):
+    parts = urllib.parse.urlsplit(redact_url(url))
+    shown = parts.path or "/"
+    if parts.query:
+        shown += "?" + parts.query
+    return shown[:180]
+
+
+def _log_info(text):
+    try:
+        import xbmc
+    except ImportError:
+        return
+    xbmc.log(text, getattr(xbmc, "LOGINFO", 1))
+
+
+def _urlopen(request, timeout=8, ipv4=None):
+    """Every caller shares one pool. An explicit ipv4=False cannot open a second socket."""
     return _POOL.exchange(request, timeout, ipv4)
 
 
-class CatalogCache(object):
-    """Ten-minute catalog pages and deeplink targets for the signed-in profile."""
+def _profile_hash(profile_id):
+    if not profile_id:
+        return ""
+    return hashlib.sha256(profile_id.encode("utf-8")).hexdigest()[:20]
 
-    def __init__(self, ttl=600):
+
+def _scrub(value):
+    secret = {"accesstoken", "refreshtoken", "authorization", "token", "cookie", "entrypin", "passcode"}
+    if isinstance(value, dict):
+        return {key: _scrub(item) for key, item in value.items() if str(key).lower() not in secret}
+    if isinstance(value, list):
+        return [_scrub(item) for item in value]
+    return value
+
+
+class CatalogCache(object):
+    """Ten-minute catalog pages. Older than two minutes is served and refreshed."""
+
+    def __init__(self, path=None, ttl=600, refresh_after=120):
+        self.path = path
         self.ttl = ttl
+        self.refresh_after = refresh_after
         self._lock = threading.Lock()
         self._pages = {}
         self._links = {}
+        self._bound = ""
+        self._hash = ""
 
-    def get(self, key):
+    def bind(self, profile_id):
+        if not profile_id or self._bound == profile_id:
+            return
+        self._bound = profile_id
+        self._hash = _profile_hash(profile_id)
+        self._load()
+
+    def lookup(self, key):
         with self._lock:
             item = self._pages.get(key)
             if not item:
-                return None
-            expires, value = item
-            if time.time() > expires:
+                return None, None
+            saved, value = item
+            age = time.time() - saved
+            if age > self.ttl:
                 self._pages.pop(key, None)
-                return None
-            return {"rows": list(value.get("rows") or []), "next": value.get("next")}
+                state = None
+                value = None
+            else:
+                state = "stale" if age > self.refresh_after else "fresh"
+                value = {"rows": list(value.get("rows") or []), "next": value.get("next")}
+        if value is None:
+            self._save()
+        return value, state
+
+    def get(self, key):
+        value, _state = self.lookup(key)
+        return value
 
     def put(self, key, value):
         with self._lock:
-            self._pages[key] = (time.time() + self.ttl, {"rows": list(value.get("rows") or []), "next": value.get("next")})
+            self._pages[key] = (time.time(), {"rows": _scrub(list(value.get("rows") or [])), "next": _scrub(value.get("next"))})
+        self._save()
 
     def deeplink(self, profile, ref):
         with self._lock:
@@ -301,6 +393,7 @@ class CatalogCache(object):
         if profile and ref and page_id:
             with self._lock:
                 self._links[(profile, ref)] = page_id
+            self._save()
 
     def invalidate(self, profile, ref):
         with self._lock:
@@ -310,23 +403,77 @@ class CatalogCache(object):
                 for key, item in self._pages.items()
                 if not (key[0] == profile and (key[2] == ref or (page_id and key[2] == page_id)))
             }
+        self._save()
+
+    def _load(self):
+        path = self.path
+        if not path or not path.is_file() or not self._hash:
+            return
+        try:
+            data = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return
+        now = time.time()
+        with self._lock:
+            for item in data.get("pages") or []:
+                if not isinstance(item, dict) or item.get("profile") != self._hash:
+                    continue
+                saved = float(item.get("saved") or 0)
+                if now - saved > self.ttl:
+                    continue
+                key = (self._bound, item.get("kind") or "", item.get("ref") or "", int(item.get("offset") or 0))
+                self._pages[key] = (saved, {"rows": item.get("rows") or [], "next": item.get("next")})
+            for item in data.get("links") or []:
+                if isinstance(item, dict) and item.get("profile") == self._hash and item.get("ref") and item.get("page"):
+                    self._links[(self._bound, item["ref"])] = item["page"]
+
+    def _save(self):
+        path = self.path
+        if not path or not self._hash:
+            return
+        with self._lock:
+            pages = []
+            links = []
+            for key, (saved, value) in self._pages.items():
+                if _profile_hash(key[0]) != self._hash:
+                    continue
+                pages.append(
+                    {
+                        "profile": self._hash,
+                        "kind": key[1],
+                        "ref": key[2],
+                        "offset": key[3],
+                        "saved": saved,
+                        "rows": value.get("rows") or [],
+                        "next": value.get("next"),
+                    }
+                )
+            seen = set()
+            for (profile, ref), page_id in self._links.items():
+                if _profile_hash(profile) != self._hash or (profile, ref) in seen:
+                    continue
+                seen.add((profile, ref))
+                links.append({"profile": self._hash, "ref": ref, "page": page_id})
+            body = json.dumps({"pages": pages, "links": links})
+        try:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(body, encoding="utf-8")
+        except OSError:
+            return
 
 
 def fetch_bytes(url, timeout=8, limit=8 * 1024 * 1024):
-    """GET a picture. A timed-out handshake returns empty bytes and never raises."""
+    """GET a picture through the same IPv4 keep-alive pool. A timeout returns empty bytes."""
     if not url:
         return b""
-    ipv4 = False
     for attempt in range(3):
         try:
             request = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
-            response = _urlopen(request, timeout=timeout, ipv4=ipv4)
+            response = _urlopen(request, timeout=timeout)
             return response.read(limit) or b""
         except Exception as error:
             if not _transient(error) or attempt == 2:
                 return b""
-            if _handshake_timeout(error):
-                ipv4 = True
     return b""
 
 
@@ -430,15 +577,15 @@ def _fail(stage, **kwargs):
 def urllib_transport(url, payload, headers):
     method = "GET" if payload is None else "POST"
     raw = None if payload is None else json.dumps(payload, separators=(",", ":")).encode("utf-8")
-    ipv4 = False
     response = None
     body = b""
     status = 0
+    # One try plus two retries. Eight seconds is the longest a dead socket may block.
     for attempt in range(3):
         request = urllib.request.Request(url, data=raw, headers=headers, method=method)
         sent = False
         try:
-            response = _urlopen(request, timeout=20, ipv4=ipv4)
+            response = _urlopen(request, timeout=8)
             sent = True
             status = response.status
             body = response.read()
@@ -448,8 +595,6 @@ def urllib_transport(url, payload, headers):
             # retry cannot duplicate it. A failure while reading a POST is not retried.
             if not _transient(error) or (sent and payload is not None) or attempt == 2:
                 _fail("network", method=method, url=redact_url(url), api_message=redact_text(str(error))[:180])
-            if _handshake_timeout(error):
-                ipv4 = True
     text = body.decode("utf-8", "replace")
     redacted = redact_text(text)
     safe_url = redact_url(url)
@@ -484,8 +629,9 @@ class Client(object):
         self._avatar_region = ""
         self._avatar_maturity = ""
         self._ensured = ""
-        self._cache = CatalogCache()
+        self._cache = CatalogCache(self.profile / "catalog_cache.json")
         self._prewarming = False
+        self._refreshing = set()
 
     def _session_path(self):
         return self.profile / "session.json"
@@ -860,6 +1006,7 @@ class Client(object):
         access, refresh = self._tokens(data)
         self.save_session(access, refresh, profile_id)
         self._ensured = profile_id
+        self._cache.bind(profile_id)
 
     def ensure_profile(self):
         """Browse uses the profile token, which switchProfile rotates into place."""
@@ -870,6 +1017,7 @@ class Client(object):
             _fail("session")
         if session.get("profileId"):
             self._ensured = session["profileId"]
+            self._cache.bind(self._ensured)
             return self._ensured
         profiles, active = self.profiles()
         session = self.load_session() or session
@@ -882,38 +1030,46 @@ class Client(object):
         if chosen and row and not row.get("pin"):
             self.switch_profile(chosen)
             self._ensured = chosen
+            self._cache.bind(self._ensured)
             return chosen
         if chosen:
             self.save_session(session["accessToken"], session["refreshToken"], chosen)
             self._ensured = chosen
+            self._cache.bind(self._ensured)
         return chosen
 
     def prewarm(self):
-        """Fill the catalog cache after the landing screen is already on screen."""
+        """Warm the five hubs together after the profile is known. The window is already up."""
         if self._prewarming:
             return
         self._prewarming = True
         try:
-            rails = self.home_rails()
-            if rails:
-                self.catalog_page("set", rails[0].get("set_id") or "")
-            self.brand_rows()
-            try:
-                self.hulu_studios()
-            except DisneyError:
-                pass
-            try:
-                self.genre_rows()
-            except DisneyError:
-                pass
-            try:
-                self.watchlist_titles()
-            except DisneyError:
-                pass
+            self.ensure_profile()
+            jobs = (
+                self._warm_home,
+                self.brand_rows,
+                self.hulu_studios,
+                self.genre_rows,
+                self.watchlist_titles,
+            )
+
+            def run(fn):
+                try:
+                    fn()
+                except DisneyError:
+                    return None
+
+            with ThreadPoolExecutor(max_workers=5) as pool:
+                list(pool.map(run, jobs))
         finally:
             self._prewarming = False
 
-    def home_rails(self):
+    def _warm_home(self):
+        found = self.home_rails()
+        if found and found[0].get("set_id"):
+            self.catalog_page("set", found[0]["set_id"])
+
+    def home_rails(self, force=False):
         self.ensure_profile()
         profile = self._ensured
         page_id = self._cache.deeplink(profile, "home")
@@ -927,8 +1083,14 @@ class Client(object):
                 _fail("home")
             self._cache.remember_deeplink(profile, "home", page_id)
         key = (profile, "rails", page_id, 0)
-        cached = self._cache.get(key)
+        if not force:
+            cached, state = self._cache.lookup(key)
+        else:
+            cached, state = None, None
         if cached is not None:
+            _log_info("Smooth Disney+ cache hit rails")
+            if state == "stale":
+                threading.Thread(target=self._refresh_home, daemon=True).start()
             return cached["rows"]
         page = self._authed(_page_url(page_id))
         try:
@@ -937,6 +1099,12 @@ class Client(object):
             _fail("home")
         self._cache.put(key, {"rows": found, "next": None})
         return found
+
+    def _refresh_home(self):
+        try:
+            self.home_rails(force=True)
+        except DisneyError:
+            return
 
     def rail(self, set_id):
         self.ensure_profile()
@@ -969,7 +1137,7 @@ class Client(object):
         """Open a page, set, season, or deeplink the way DisneyAuth.browse does."""
         return self.catalog_page(kind, ref_id, offset)["rows"]
 
-    def catalog_page(self, kind, ref_id, offset=0):
+    def catalog_page(self, kind, ref_id, offset=0, force=False):
         """One provider page. Later pages stay on the cursor instead of blocking the screen."""
         self.ensure_profile()
         profile = self._ensured
@@ -988,9 +1156,15 @@ class Client(object):
                 self._cache.remember_deeplink(profile, ref_id, page_id)
             kind, ref_id, offset = "page", page_id, 0
         key = (profile, kind, ref_id, offset)
-        cached = self._cache.get(key)
-        if cached is not None:
-            return cached
+        if not force:
+            cached, state = self._cache.lookup(key)
+            if cached is not None:
+                _log_info("Smooth Disney+ cache hit %s %s" % (kind, ref_id))
+                if state == "stale":
+                    threading.Thread(
+                        target=self._refresh_page, args=(kind, ref_id, offset), daemon=True
+                    ).start()
+                return cached
         if kind == "page":
             data = self._authed(_page_url(ref_id))
             body = (data.get("data") or {}).get("page") or {}
@@ -1018,6 +1192,20 @@ class Client(object):
         result = {"rows": rows, "next": nxt}
         self._cache.put(key, result)
         return result
+
+    def _refresh_page(self, kind, ref_id, offset):
+        token = (kind, ref_id, int(offset or 0))
+        with self._cache._lock:
+            if token in self._refreshing:
+                return
+            self._refreshing.add(token)
+        try:
+            self.catalog_page(kind, ref_id, offset, force=True)
+        except DisneyError:
+            return
+        finally:
+            with self._cache._lock:
+                self._refreshing.discard(token)
 
     def collect_set(self, set_id, pages=25):
         """Follow pagination.hasMore the way Smooth-Dis walks a studio set, up to 25 pages."""
@@ -1106,6 +1294,7 @@ class Client(object):
             if not matches:
                 return {"rows": self._merge_continue([]), "next": None}
             page = self.catalog_page("set", matches[0]["set_id"])
+            self._cache.remember_deeplink(self._ensured, "continue", matches[0]["set_id"])
             page["rows"] = self._merge_continue(page["rows"])
             return page
         except DisneyError:
@@ -1308,6 +1497,7 @@ class Client(object):
             store["history"][profile_id] = history[:40]
         self._write_progress_store(store)
         self._cache.invalidate(profile_id, "home")
+        self._cache.invalidate(profile_id, "continue")
 
     def report_progress(self, media_id, fguid, position_ms):
         """POST Smooth-Dis's stream-sample to /telemetry. 404 and 410 keep the local position."""

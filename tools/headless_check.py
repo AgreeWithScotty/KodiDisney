@@ -338,6 +338,7 @@ def main():
     landing_back_closes_immediately()
     scott_0215_fixes()
     fast_0216()
+    sticky_0217()
 
 
 def otp_redeem_shape():
@@ -1304,8 +1305,8 @@ def handshake_retries_over_ipv4():
         def read(self):
             return b'{"ok": true}'
 
-    def fake_open(request, timeout, ipv4=False):
-        calls.append(ipv4)
+    def fake_open(request, timeout=8, ipv4=None):
+        calls.append(timeout)
         if len(calls) == 1:
             raise urllib.error.URLError(TimeoutError("_ssl.c:1119: The handshake operation timed out"))
         return Response()
@@ -1316,7 +1317,7 @@ def handshake_retries_over_ipv4():
         data = disney.urllib_transport("https://disney.api.edge.bamgrid.com/explore/v1.10/set/watchlist", None, {})
     finally:
         disney._urlopen = original
-    if calls != [False, True]:
+    if calls != [8, 8]:
         raise SystemExit("handshake attempts %s" % (calls,))
     if data != {"ok": True}:
         raise SystemExit(data)
@@ -1687,6 +1688,117 @@ def fast_0216():
         raise SystemExit("new art was not applied")
     print("== fast 0.2.16 ==")
     print(" reused", Conn.made, "hero", hero)
+
+
+def sticky_0217():
+    """IPv4 sockets stay in the pool, hubs warm together, and a relaunch reads disk."""
+    import tempfile
+    import threading
+    import time
+
+    from resources.lib import disney
+    from resources.lib.disney import Client
+
+    class Response(object):
+        status = 200
+
+        def __init__(self):
+            self._body = b'{"ok": true}'
+
+        def read(self):
+            return self._body
+
+        def getheader(self, name):
+            return ""
+
+    class Conn(object):
+        made = 0
+
+        def __init__(self, host, port=None, timeout=None):
+            Conn.made += 1
+
+        def request(self, method, path, body=None, headers=None):
+            return None
+
+        def getresponse(self):
+            return Response()
+
+        def close(self):
+            return None
+
+    pool = disney._POOL
+    original = pool.connect
+    Conn.made = 0
+    pool.connect = lambda scheme, host, port, timeout, ipv4: Conn(host, port, timeout)
+    try:
+        disney.urllib_transport("https://disney.api.edge.bamgrid.com/explore/v1.10/set/one", None, {})
+        import urllib.request
+
+        request = urllib.request.Request("https://disney.api.edge.bamgrid.com/explore/v1.10/set/two")
+        disney._urlopen(request, timeout=8, ipv4=False)
+    finally:
+        pool.connect = original
+        with pool._lock:
+            pool._idle.clear()
+    if Conn.made != 1:
+        raise SystemExit("ipv4=False opened another socket %s" % Conn.made)
+
+    state = {"inflight": 0, "peak": 0}
+    lock = threading.Lock()
+
+    def transport(url, payload, headers):
+        with lock:
+            state["inflight"] += 1
+            state["peak"] = max(state["peak"], state["inflight"])
+        time.sleep(0.05)
+        with lock:
+            state["inflight"] -= 1
+        if "deeplink" in url:
+            ref = "home"
+            for name in ("movies", "series", "watchlist", "home"):
+                if ("refId=%s" % name) in url:
+                    ref = name
+            return {"data": {"deeplink": {"actions": [{"type": "browse", "pageId": ref + "-page"}]}}}
+        if "/page/" in url:
+            return {"data": {"page": {"containers": [{"type": "set", "id": "shelf", "visuals": {"title": "Featured"}}]}}}
+        if "/set/" in url:
+            return {
+                "data": {
+                    "set": {
+                        "items": [
+                            {
+                                "type": "view",
+                                "visuals": {"title": "Andor"},
+                                "actions": [{"type": "playback", "resourceId": "andor"}],
+                            }
+                        ]
+                    }
+                }
+            }
+        return {"data": {}}
+
+    folder = tempfile.mkdtemp(prefix="kodidisney-sticky-")
+    client = Client(folder, transport=transport)
+    client.save_session("access-token", "refresh-token", "profile-1")
+    client.prewarm()
+    if state["peak"] < 2:
+        raise SystemExit("prewarm stayed serial %s" % state["peak"])
+    disk = open(client.profile.joinpath("catalog_cache.json"), encoding="utf-8").read()
+    if "access-token" in disk or "refresh-token" in disk or "profile-1" in disk:
+        raise SystemExit("catalog cache stored a secret")
+    calls = {"n": 0}
+
+    def boom(url, payload, headers):
+        calls["n"] += 1
+        raise SystemExit("fresh client used the network %s" % url)
+
+    again = Client(folder, transport=boom)
+    again.save_session("access-token", "refresh-token", "profile-1")
+    page = again.catalog_page("set", "shelf")
+    if calls["n"] or not page["rows"] or page["rows"][0]["title"] != "Andor":
+        raise SystemExit("disk cache miss %s %s" % (calls["n"], page))
+    print("== sticky 0.2.17 ==")
+    print(" sockets", Conn.made, "parallel", state["peak"])
 
 
 if __name__ == "__main__":

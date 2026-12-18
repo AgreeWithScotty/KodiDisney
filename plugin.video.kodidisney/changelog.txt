@@ -1,3 +1,9 @@
+0.2.17
+- Disney connections try IPv4 first and keep that socket for the next request. A dead handshake waits 8 seconds, not 20, and is retried twice.
+- For You, Disney+, Hulu, Genres, and Watchlist warm at the same time after sign-in.
+- The last catalog is saved without tokens and opens immediately on the next launch. Watchlist and Continue Watching still refresh when they change.
+- Each API call logs its path and time.
+
 0.2.16
 - Disney API calls share a keep-alive connection per host, send gzip, and still retry a TLS timeout over IPv4.
 - A section renders after its first page. Further pages load when you scroll, and a repeat open comes from memory.
