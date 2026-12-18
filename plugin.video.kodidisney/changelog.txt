@@ -1,3 +1,9 @@
+0.2.15
+- The landing avatar is a focusable control. Choosing a profile switches the account, including a PIN when Disney requires one, and reloads that profile's picture.
+- Title, detail, season, episode, and brand circles are Kodi image controls pointed at the HTTPS artwork URL, with a static circle cutout. Python no longer downloads or decodes those pictures before the screen opens.
+- Episode rows show E1 or S1 E1. The season list moves from the first season to the last and does not wrap.
+- Playback records position and duration per profile, marks a title watched at 90 percent or when it ends, and shows Watched, the remaining time, or Unwatched.
+
 0.2.14
 - One Back, Stop, or Escape on the landing screen closes the add-on and returns to Kodi.
 - Disney requests retry a TLS handshake timeout, then connect with IPv4. A picture that times out does not raise or show an error.

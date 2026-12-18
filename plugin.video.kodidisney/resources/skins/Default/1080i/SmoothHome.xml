@@ -37,11 +37,11 @@
       </control>
       <control type="image" id="130">
         <left>480</left><top>108</top><width>860</width><height>860</height>
-        <aspectratio>keep</aspectratio><texture>placeholder.jpg</texture>
+        <aspectratio>scale</aspectratio><texture diffuse="circle_mask.png">placeholder.jpg</texture>
       </control>
       <control type="image" id="131">
         <left>480</left><top>108</top><width>860</width><height>860</height>
-        <texture>blank.png</texture><visible>false</visible>
+        <aspectratio>stretch</aspectratio><texture>circle_cutout.png</texture>
       </control>
       <control type="label" id="140">
         <left>380</left><top>986</top><width>1050</width><height>72</height>
@@ -51,42 +51,42 @@
         <left>1448</left><top>300</top><width>438</width><height>76</height>
         <font>font37</font><textcolor>FFF2EDE2</textcolor><focusedcolor>FFF16059</focusedcolor>
         <align>left</align><textoffsetx>24</textoffsetx><label>For You</label>
-        <onup>116</onup><ondown>112</ondown><onleft>130</onleft><onright>128</onright>
+        <onup>116</onup><ondown>112</ondown><onleft>134</onleft><onright>128</onright>
         <texturefocus>blank.png</texturefocus><texturenofocus>blank.png</texturenofocus>
       </control>
       <control type="button" id="112">
         <left>1448</left><top>378</top><width>438</width><height>76</height>
         <font>font37</font><textcolor>FFF2EDE2</textcolor><focusedcolor>FFF16059</focusedcolor>
         <align>left</align><textoffsetx>24</textoffsetx><label>Disney+</label>
-        <onup>111</onup><ondown>113</ondown><onleft>130</onleft>
+        <onup>111</onup><ondown>113</ondown><onleft>134</onleft>
         <texturefocus>blank.png</texturefocus><texturenofocus>blank.png</texturenofocus>
       </control>
       <control type="button" id="113">
         <left>1448</left><top>456</top><width>438</width><height>76</height>
         <font>font37</font><textcolor>FFF2EDE2</textcolor><focusedcolor>FFF16059</focusedcolor>
         <align>left</align><textoffsetx>24</textoffsetx><label>Hulu</label>
-        <onup>112</onup><ondown>114</ondown><onleft>130</onleft>
+        <onup>112</onup><ondown>114</ondown><onleft>134</onleft>
         <texturefocus>blank.png</texturefocus><texturenofocus>blank.png</texturenofocus>
       </control>
       <control type="button" id="114">
         <left>1448</left><top>534</top><width>438</width><height>76</height>
         <font>font37</font><textcolor>FFF2EDE2</textcolor><focusedcolor>FFF16059</focusedcolor>
         <align>left</align><textoffsetx>24</textoffsetx><label>ESPN</label>
-        <onup>113</onup><ondown>115</ondown><onleft>130</onleft>
+        <onup>113</onup><ondown>115</ondown><onleft>134</onleft>
         <texturefocus>blank.png</texturefocus><texturenofocus>blank.png</texturenofocus>
       </control>
       <control type="button" id="115">
         <left>1448</left><top>612</top><width>438</width><height>76</height>
         <font>font37</font><textcolor>FFF2EDE2</textcolor><focusedcolor>FFF16059</focusedcolor>
         <align>left</align><textoffsetx>24</textoffsetx><label>Watchlist</label>
-        <onup>114</onup><ondown>116</ondown><onleft>130</onleft>
+        <onup>114</onup><ondown>116</ondown><onleft>134</onleft>
         <texturefocus>blank.png</texturefocus><texturenofocus>blank.png</texturenofocus>
       </control>
       <control type="button" id="116">
         <left>1448</left><top>690</top><width>438</width><height>76</height>
         <font>font37</font><textcolor>FFF2EDE2</textcolor><focusedcolor>FFF16059</focusedcolor>
         <align>left</align><textoffsetx>24</textoffsetx><label>Continue Watching</label>
-        <onup>115</onup><ondown>117</ondown><onleft>130</onleft>
+        <onup>115</onup><ondown>117</ondown><onleft>134</onleft>
         <texturefocus>blank.png</texturefocus><texturenofocus>blank.png</texturenofocus>
       </control>
       <control type="image" id="119">
@@ -127,11 +127,11 @@
       </control>
       <control type="image" id="201">
         <left>560</left><top>40</top><width>1000</width><height>1000</height>
-        <aspectratio>keep</aspectratio><texture>placeholder.jpg</texture>
+        <aspectratio>scale</aspectratio><texture diffuse="circle_mask.png">placeholder.jpg</texture>
       </control>
       <control type="image" id="202">
         <left>560</left><top>40</top><width>1000</width><height>1000</height>
-        <texture>blank.png</texture><visible>false</visible>
+        <aspectratio>stretch</aspectratio><texture>circle_cutout.png</texture>
       </control>
       <control type="image" id="253">
         <left>698</left><top>692</top><width>724</width><height>172</height>
@@ -253,7 +253,11 @@
       </control>
       <control type="image" id="501">
         <left>576</left><top>40</top><width>768</width><height>768</height>
-        <aspectratio>keep</aspectratio><texture>placeholder.jpg</texture>
+        <aspectratio>scale</aspectratio><texture diffuse="circle_mask.png">placeholder.jpg</texture>
+      </control>
+      <control type="image" id="508">
+        <left>576</left><top>40</top><width>768</width><height>768</height>
+        <aspectratio>stretch</aspectratio><texture>circle_cutout.png</texture>
       </control>
       <control type="image" id="519">
         <left>940</left><top>940</top><width>72</width><height>4</height>
@@ -365,7 +369,11 @@
       </control>
       <control type="image" id="601">
         <left>576</left><top>40</top><width>768</width><height>768</height>
-        <aspectratio>keep</aspectratio><texture>placeholder.jpg</texture>
+        <aspectratio>scale</aspectratio><texture diffuse="circle_mask.png">placeholder.jpg</texture>
+      </control>
+      <control type="image" id="608">
+        <left>576</left><top>40</top><width>768</width><height>768</height>
+        <aspectratio>stretch</aspectratio><texture>circle_cutout.png</texture>
       </control>
       <control type="label" id="631">
         <left>630</left><top>932</top><width>660</width><height>40</height>
@@ -440,11 +448,11 @@
       </control>
       <control type="image" id="301">
         <left>36</left><top>140</top><width>840</width><height>840</height>
-        <aspectratio>keep</aspectratio><texture>placeholder.jpg</texture>
+        <aspectratio>scale</aspectratio><texture diffuse="circle_mask.png">placeholder.jpg</texture>
       </control>
       <control type="image" id="302">
         <left>36</left><top>140</top><width>840</width><height>840</height>
-        <texture>blank.png</texture><visible>false</visible>
+        <aspectratio>stretch</aspectratio><texture>circle_cutout.png</texture>
       </control>
       <control type="image" id="353">
         <left>960</left><top>134</top><width>876</width><height>158</height>
@@ -517,7 +525,11 @@
       </control>
       <control type="image" id="801">
         <left>80</left><top>134</top><width>840</width><height>840</height>
-        <aspectratio>keep</aspectratio><texture>placeholder.jpg</texture>
+        <aspectratio>scale</aspectratio><texture diffuse="circle_mask.png">placeholder.jpg</texture>
+      </control>
+      <control type="image" id="808">
+        <left>80</left><top>134</top><width>840</width><height>840</height>
+        <aspectratio>stretch</aspectratio><texture>circle_cutout.png</texture>
       </control>
       <control type="label" id="802">
         <left>960</left><top>140</top><width>876</width><height>120</height>
@@ -538,7 +550,7 @@
       </control>
       <control type="list" id="820">
         <left>960</left><top>570</top><width>876</width><height>460</height>
-        <orientation>vertical</orientation><scrolltime>200</scrolltime>
+        <orientation>vertical</orientation><scrolltime>200</scrolltime><wrap>false</wrap>
         <onleft>820</onleft><onright>820</onright>
         <itemlayout width="876" height="114">
           <control type="label">
@@ -571,7 +583,11 @@
       </control>
       <control type="image" id="901">
         <left>808</left><top>20</top><width>304</width><height>304</height>
-        <aspectratio>keep</aspectratio><texture>placeholder.jpg</texture>
+        <aspectratio>scale</aspectratio><texture diffuse="circle_mask.png">placeholder.jpg</texture>
+      </control>
+      <control type="image" id="908">
+        <left>808</left><top>20</top><width>304</width><height>304</height>
+        <aspectratio>stretch</aspectratio><texture>circle_cutout.png</texture>
       </control>
       <control type="label" id="902">
         <left>320</left><top>328</top><width>1280</width><height>70</height>
@@ -583,7 +599,7 @@
       </control>
       <control type="list" id="910">
         <left>384</left><top>470</top><width>1168</width><height>560</height>
-        <orientation>vertical</orientation><scrolltime>200</scrolltime>
+        <orientation>vertical</orientation><scrolltime>200</scrolltime><wrap>false</wrap>
         <itemlayout width="1168" height="140">
           <control type="image">
             <left>10</left><top>16</top><width>208</width><height>118</height>
@@ -678,17 +694,27 @@
       <control type="list" id="1110">
         <left>560</left><top>200</top><width>800</width><height>720</height>
         <orientation>vertical</orientation>
-        <itemlayout width="800" height="90">
+        <itemlayout width="800" height="110">
+          <control type="image">
+            <left>16</left><top>14</top><width>82</width><height>82</height>
+            <aspectratio>scale</aspectratio>
+            <texture diffuse="circle_mask.png">$INFO[ListItem.Art(thumb)]</texture>
+          </control>
           <control type="label">
-            <left>24</left><top>16</top><width>752</width><height>58</height>
-            <font>font37</font><textcolor>FFF2EDE2</textcolor><align>center</align>
+            <left>116</left><top>26</top><width>660</width><height>58</height>
+            <font>font37</font><textcolor>FFF2EDE2</textcolor><align>left</align>
             <label>$INFO[ListItem.Label]</label>
           </control>
         </itemlayout>
-        <focusedlayout width="800" height="90">
+        <focusedlayout width="800" height="110">
+          <control type="image">
+            <left>16</left><top>14</top><width>82</width><height>82</height>
+            <aspectratio>scale</aspectratio>
+            <texture diffuse="circle_mask.png">$INFO[ListItem.Art(thumb)]</texture>
+          </control>
           <control type="label">
-            <left>24</left><top>16</top><width>752</width><height>58</height>
-            <font>font37</font><textcolor>FFF16059</textcolor><align>center</align>
+            <left>116</left><top>26</top><width>660</width><height>58</height>
+            <font>font37</font><textcolor>FFF16059</textcolor><align>left</align>
             <label>$INFO[ListItem.Label]</label>
           </control>
         </focusedlayout>

@@ -653,10 +653,51 @@ class Client(object):
         for item in items:
             if not isinstance(item, dict) or item.get("avatarId") != avatar_id:
                 continue
-            image = _nested(item, ("image", "tile", "1.00", "avatar", "default", "url"))
-            if isinstance(image, str) and image.startswith("https://"):
-                return image + "/scale?width=900"
+            image = _avatar_url(item)
+            if image:
+                return image
         return ""
+
+    def avatar_map(self, profiles):
+        """One batch request for every profile picture. A miss does not hide the chooser."""
+        ids = []
+        language = ""
+        kids = False
+        for row in profiles or []:
+            avatar_id = (row or {}).get("avatar_id") or ""
+            if re.fullmatch(r"[A-Za-z0-9_-]{1,200}", avatar_id) and avatar_id not in ids:
+                ids.append(avatar_id)
+            if not language and (row or {}).get("language"):
+                language = row["language"]
+            kids = kids or bool((row or {}).get("kids"))
+        if not self._avatar_region or not self._avatar_maturity:
+            self.profiles()
+        region = self._avatar_region or ""
+        maturity = self._avatar_maturity or ""
+        if (
+            not ids
+            or not re.fullmatch(r"[A-Za-z]{2}", region)
+            or not re.fullmatch(r"[A-Za-z-]{2,20}", language)
+            or not re.fullmatch(r"[0-9]{1,6}", maturity)
+        ):
+            return {}
+        url = (
+            "https://disney.api.edge.bamgrid.com/avatar/v1.9/batch?language=%s"
+            "&country_code=%s&audience=k-%s,l-true&maturity=%s&avatarIds=%s"
+            % (language, region, "true" if kids else "false", maturity, ",".join(ids))
+        )
+        data = self._authed(url)
+        found = {}
+        items = (((data.get("data") or {}).get("Avatars") or {}).get("avatars")) or []
+        if not isinstance(items, list):
+            return {}
+        for item in items:
+            if not isinstance(item, dict):
+                continue
+            image = _avatar_url(item)
+            if image and item.get("avatarId"):
+                found[item["avatarId"]] = image
+        return found
 
     def switch_profile(self, profile_id, pin=None):
         variables = {"input": {"profileId": profile_id}}
@@ -1032,29 +1073,31 @@ class Client(object):
         }
 
     def saved_position(self, resource_id):
-        """Unfinished position on this device, in milliseconds. Completed plays start over."""
+        """Unfinished position on this device, in milliseconds. A watched title starts over."""
+        state = self.progress_for(resource_id)
+        if not isinstance(state, dict) or state.get("watched") or state.get("completed"):
+            return 0
+        if state.get("position_ms"):
+            return int(state["position_ms"])
+        return int(state.get("position") or 0) * 1000
+
+    def progress_for(self, resource_id):
         session = self.load_session() or {}
         profile_id = session.get("profileId") or ""
-        state = ((self._progress_store().get("positions") or {}).get(profile_id) or {}).get(resource_id or "")
-        if not isinstance(state, dict) or state.get("completed"):
-            return 0
-        return int(state.get("position") or 0)
+        if not profile_id or not resource_id:
+            return None
+        state = ((self._progress_store().get("positions") or {}).get(profile_id) or {}).get(resource_id)
+        return state if isinstance(state, dict) else None
 
     def remember_progress(self, resource_id, position_ms, duration_ms, ended=False, row=None):
-        """Keep a position on this device. Completed means ended or inside the last 15 seconds."""
+        """Keep a position on this device. Watched means the film ended or passed 90 percent."""
         session = self.load_session() or {}
         profile_id = session.get("profileId") or ""
         if not profile_id or not resource_id or position_ms < 0 or duration_ms <= 0:
             return
-        completed = bool(ended) or position_ms >= duration_ms - min(15000, duration_ms / 100)
         store = self._progress_store()
         positions = store.setdefault("positions", {}).setdefault(profile_id, {})
-        positions[resource_id] = {
-            "position": int(min(position_ms, duration_ms)),
-            "duration": int(duration_ms),
-            "updated": int(time.time() * 1000),
-            "completed": completed,
-        }
+        positions[resource_id] = progress_record(position_ms, duration_ms, ended)
         if isinstance(row, dict) and row.get("title"):
             history = store.setdefault("history", {}).setdefault(profile_id, [])
             history = [item for item in history if item.get("resource_id") != resource_id]
@@ -1424,6 +1467,118 @@ def watch_label(progress, duration_ms=0):
     return "%s%% watched" % shown
 
 
+def _as_int(value):
+    if isinstance(value, bool) or value is None:
+        return 0
+    if isinstance(value, (int, float)) and value > 0:
+        return int(value)
+    if isinstance(value, str) and value.strip().isdigit():
+        return int(value.strip())
+    if isinstance(value, dict):
+        for key in ("episodeNumber", "seasonNumber", "number", "text", "value"):
+            found = _as_int(value.get(key))
+            if found:
+                return found
+    return 0
+
+
+def _episode_fields(node):
+    """Disney stores these on visuals, and sometimes under metastringParts."""
+    visuals = node.get("visuals") if isinstance(node, dict) and isinstance(node.get("visuals"), dict) else {}
+    meta = visuals.get("metastringParts") if isinstance(visuals.get("metastringParts"), dict) else {}
+    episode = (
+        _as_int(visuals.get("episodeNumber"))
+        or _as_int(meta.get("episodeNumber"))
+        or _as_int(node.get("episodeNumber") if isinstance(node, dict) else 0)
+    )
+    season = (
+        _as_int(visuals.get("seasonNumber"))
+        or _as_int(meta.get("seasonNumber"))
+        or _as_int(node.get("seasonNumber") if isinstance(node, dict) else 0)
+    )
+    return season, episode
+
+
+def episode_label(title, episode=0, season=0, index=None):
+    """E1 · Title, or S1 E1 · Title when the season number is known."""
+    number = int(episode or 0)
+    if number <= 0 and index is not None:
+        number = int(index) + 1
+    title = title or "Episode"
+    if int(season or 0) > 0 and number > 0:
+        return "S%s E%s · %s" % (int(season), number, title)
+    if number > 0:
+        return "E%s · %s" % (number, title)
+    return title
+
+
+def season_step(index, count, delta):
+    """Up on the first season and Down on the last season stay put."""
+    count = int(count or 0)
+    if count <= 0:
+        return 0
+    index = max(0, min(int(index or 0), count - 1))
+    nxt = index + int(delta or 0)
+    if nxt < 0 or nxt >= count:
+        return index
+    return nxt
+
+
+def order_seasons(rows):
+    """Season 1 through Season N. A missing number keeps provider order."""
+    def key(pair):
+        index, row = pair
+        number = int((row or {}).get("season_number") or 0)
+        if number <= 0:
+            match = re.search(r"(\d+)", (row or {}).get("title") or "")
+            number = int(match.group(1)) if match else index + 1
+        return (number, index)
+
+    return [row for _index, row in sorted(enumerate(rows or []), key=key)]
+
+
+def progress_record(position_ms, duration_ms, ended=False):
+    """Seconds in the file. Watched at the real end or at 90 percent."""
+    position_ms = max(0, int(position_ms or 0))
+    duration_ms = max(0, int(duration_ms or 0))
+    watched = bool(ended) or (duration_ms > 0 and position_ms * 100 >= duration_ms * 90)
+    return {
+        "position": position_ms // 1000,
+        "duration": duration_ms // 1000,
+        "position_ms": position_ms,
+        "duration_ms": duration_ms,
+        "watched": watched,
+        "completed": watched,
+        "updated": int(time.time() * 1000),
+    }
+
+
+def merge_progress(row, state):
+    """Overlay this TV's saved play on a catalog row."""
+    if not isinstance(state, dict):
+        return row
+    row = dict(row or {})
+    duration_ms = int(state.get("duration_ms") or int(state.get("duration") or 0) * 1000)
+    position_ms = int(state.get("position_ms") or int(state.get("position") or 0) * 1000)
+    if state.get("watched") or state.get("completed"):
+        row["progress"] = 100
+    elif duration_ms > 0 and position_ms > 0:
+        row["progress"] = min(99.0, 100.0 * position_ms / float(duration_ms))
+    elif duration_ms > 0 and position_ms <= 0:
+        row["progress"] = 0
+    if duration_ms > 0:
+        row["duration_ms"] = duration_ms
+    return row
+
+
+def display_art(item, art=""):
+    """The URL Kodi should load. Poster and tile fill in when hero art is missing."""
+    for candidate in (art, (item or {}).get("art"), (item or {}).get("poster"), (item or {}).get("thumb"), (item or {}).get("logo")):
+        if candidate:
+            return candidate
+    return ""
+
+
 def _clock(milliseconds):
     seconds = max(0, int(milliseconds)) // 1000
     if seconds >= 3600:
@@ -1440,9 +1595,12 @@ def _plot(node):
 
 
 def _artwork(node):
-    hero, _poster_url = _android_art(node)
+    """Hero, then the poster/tile, then any other https image. Never a blank orb."""
+    hero, poster = _android_art(node)
     if hero:
         return hero
+    if poster:
+        return poster
     urls = _art_urls(node)
     return urls[0] if urls else ""
 
@@ -1509,6 +1667,13 @@ def _image_slot(standard, types, ratios, width):
             url = nested.get("url") or ""
             if isinstance(url, str) and url.startswith("https://"):
                 return url
+    return ""
+
+
+def _avatar_url(item):
+    image = _nested(item, ("image", "tile", "1.00", "avatar", "default", "url"))
+    if isinstance(image, str) and image.startswith("https://"):
+        return image + "/scale?width=900"
     return ""
 
 
@@ -1730,6 +1895,8 @@ def _walk(node, found, want, depth):
                     "duration_ms": _runtime_ms(node),
                     "media_kind": _media_kind(node),
                     "logo": _logo(node),
+                    "season_number": _episode_fields(node)[0],
+                    "episode_number": _episode_fields(node)[1],
                     "resource_id": resource,
                     "page_id": page_id,
                 }

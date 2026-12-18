@@ -148,48 +148,105 @@ def _playback_item(plan):
     return item
 
 
-def play_now(client, resource_id, row=None):
+_PLAYER = None
+_PlayerBase = getattr(xbmc, "Player", object)
+
+
+class ProgressPlayer(_PlayerBase):
+    """Stay referenced so Kodi delivers stop, end, and pause. Sample about every 8 seconds."""
+
+    def __init__(self, client, plan, row=None, window=None):
+        if _PlayerBase is not object:
+            _PlayerBase.__init__(self)
+        self.client = client
+        self.plan = plan
+        self.row = row
+        self.window = window
+        self.position = 0.0
+        self.duration = 0.0
+        self.closed = False
+
+    def onPlayBackPaused(self):
+        self._save(False)
+
+    def onPlayBackStopped(self):
+        self.closed = True
+        self._save(False)
+        self._refresh()
+
+    def onPlayBackEnded(self):
+        self.closed = True
+        self._save(True)
+        self._refresh()
+
+    def _save(self, ended):
+        try:
+            if self.isPlaying():
+                self.position = float(self.getTime() or 0)
+                self.duration = float(self.getTotalTime() or 0)
+        except Exception:
+            pass
+        if self.duration <= 0 and self.position <= 0:
+            return
+        self.client.remember_progress(
+            self.plan.get("resource_id"),
+            int(self.position * 1000),
+            int(max(self.duration, self.position) * 1000),
+            ended,
+            self.row,
+        )
+
+    def _refresh(self):
+        window = self.window
+        if window is None:
+            return
+        try:
+            window.refresh_progress()
+        except Exception:
+            return
+
+
+def play_now(client, resource_id, row=None, window=None):
     if not resource_id:
         return
     if not _widevine_ready():
         raise DisneyError("playback", api_message="Widevine is not available, so playback cannot start.")
+    try:
+        client.ensure_profile()
+    except DisneyError:
+        pass
     plan = client.playback(resource_id)
-    xbmc.Player().play(plan["manifest"], _playback_item(plan))
-    _watch_progress(client, plan, row)
+    global _PLAYER
+    player = ProgressPlayer(client, plan, row, window)
+    _PLAYER = player
+    player.play(plan["manifest"], _playback_item(plan))
+    _watch_progress(player)
 
 
-def _watch_progress(client, plan, row):
-    """Sample playback like Smooth-Dis: local position always, telemetry every 30s and on stop."""
+def _watch_progress(player):
+    """Poll getTime/getTotalTime while the callbacks cover pause, stop, and the real end."""
 
     def run():
-        player = xbmc.Player()
         started = time.time()
-        while not player.isPlaying() and time.time() - started < 20:
+        while not player.isPlaying() and not player.closed and time.time() - started < 20:
             xbmc.sleep(250)
-        position = 0
-        duration = 0
-        last_sent = 0
-        resume = client.saved_position(plan.get("resource_id"))
+        resume = player.client.saved_position(player.plan.get("resource_id"))
         if resume > 1000:
             try:
                 player.seekTime(resume / 1000.0)
-            except RuntimeError:
+            except Exception:
                 pass
-        while player.isPlaying():
-            try:
-                position = int(player.getTime() * 1000)
-                duration = int(player.getTotalTime() * 1000)
-            except RuntimeError:
-                xbmc.sleep(500)
-                continue
-            client.remember_progress(plan.get("resource_id"), position, duration, False, row)
+        last_sent = 0
+        while player.isPlaying() and not player.closed:
+            player._save(False)
             if time.time() - last_sent >= 30:
-                _send_progress(client, plan, position)
+                _send_progress(player.client, player.plan, int(player.position * 1000))
                 last_sent = time.time()
-            xbmc.sleep(1000)
-        if duration > 0:
-            client.remember_progress(plan.get("resource_id"), position, duration, True, row)
-            _send_progress(client, plan, position)
+            xbmc.sleep(8000)
+        if not player.closed and player.duration > 0:
+            player._save(False)
+            _send_progress(player.client, player.plan, int(player.position * 1000))
+            player._refresh()
 
     threading.Thread(target=run, daemon=True).start()
 

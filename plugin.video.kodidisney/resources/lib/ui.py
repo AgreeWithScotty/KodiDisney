@@ -11,7 +11,18 @@ import xbmcaddon
 import xbmcgui
 
 from resources.lib.arc import guide_slots, place, render_label, render_logo, render_mark_circle, studio_window
-from resources.lib.disney import DisneyError, fetch_bytes, keep_row, left_label, watch_label
+from resources.lib.disney import (
+    DisneyError,
+    display_art,
+    episode_label,
+    fetch_bytes,
+    keep_row,
+    left_label,
+    merge_progress,
+    order_seasons,
+    season_step,
+    watch_label,
+)
 from resources.lib.pillowcompat import composite, lanczos, text_bbox, text_width
 from resources.lib.plugin import _sign_in as sign_in
 from resources.lib.plugin import play_now
@@ -172,7 +183,9 @@ class SmoothWindow(xbmcgui.WindowXML):
         self.genre_start = 0
         self.curve_map = {}
         self.season_rows = []
+        self.season_pos = 0
         self.episode_rows = []
+        self.episode_pos = 0
         self.profile_rows = []
         self.screen_title = "For You"
         self.history = []
@@ -303,6 +316,12 @@ class SmoothWindow(xbmcgui.WindowXML):
                 self._handle_click(self.getFocusId())
             return
         self._click_from_button = None
+        if self.view == "seasons" and action_id in (3, 4):
+            self._nudge_list(820, "season_pos", len(self.season_rows), -1 if action_id == 3 else 1)
+            return
+        if self.view == "episodes" and action_id in (3, 4):
+            self._nudge_list(910, "episode_pos", len(self.episode_rows), -1 if action_id == 3 else 1)
+            return
         if self.view in ("studios", "brands", "genres") and action_id in (1, 2):
             self._nudge_arc(-1 if action_id == 1 else 1)
             return
@@ -500,13 +519,12 @@ class SmoothWindow(xbmcgui.WindowXML):
         self.getControl(306).setLabel("Resume" if resume else "Play")
         self.getControl(308).setLabel("Trailer")
         self.getControl(318).setLabel("Watchlist")
-        source = art or item.get("art") or ""
-        plain = _circle(source) or source
-        orb = _circle(source, scrim=True) or plain
-        if plain:
-            self.getControl(301).setImage(plain, False)
-        if orb:
-            self.getControl(201).setImage(orb, False)
+        # Kodi's image control loads the HTTPS URL. Python must not download or
+        # Pillow-decode it; that path stayed blank on Windows and blocked the screen.
+        url = display_art(self._with_progress(item), art)
+        if url:
+            self.getControl(301).setImage(url, True)
+            self.getControl(201).setImage(url, True)
         logo = item.get("logo") or ""
         if logo:
             self.getControl(253).setImage(logo, False)
@@ -549,16 +567,14 @@ class SmoothWindow(xbmcgui.WindowXML):
         except DisneyError as error:
             _surface(error, self)
             return
-        painted = ""
+        if not image:
+            xbmc.log("Smooth Disney+ profile picture was not returned", getattr(xbmc, "LOGWARNING", 2))
+            self._note("Profile picture did not load.")
+            return
         try:
-            painted = _circle(image) if image else ""
-        except Exception:
-            xbmc.log(traceback.format_exc(), getattr(xbmc, "LOGWARNING", 2))
-        if painted and os.path.isfile(painted):
-            try:
-                self.getControl(130).setImage(painted, False)
-            except RuntimeError:
-                pass
+            self.getControl(130).setImage(image, True)
+        except RuntimeError:
+            pass
 
     def _open_home(self):
         if self.showcase:
@@ -653,7 +669,7 @@ class SmoothWindow(xbmcgui.WindowXML):
         listing = self.getControl(700)
         listing.reset()
         for row in rows:
-            listing.addItem(_rail_item(row))
+            listing.addItem(_rail_item(self._with_progress(row)))
         for control_id in list(HOME_ART) + list(HOME_BUTTONS):
             self._hide(control_id)
 
@@ -703,7 +719,7 @@ class SmoothWindow(xbmcgui.WindowXML):
             if not item:
                 return
             if self.view == "episodes" and item.get("resource_id"):
-                play_now(self.client, item["resource_id"], item)
+                play_now(self.client, item["resource_id"], item, self)
                 return
             if item.get("feed"):
                 page = self.client.browse_feed(item["feed"])
@@ -826,13 +842,13 @@ class SmoothWindow(xbmcgui.WindowXML):
         """Positions follow TvUi's 960x540 stage, doubled for 1920x1080."""
         if name == "menu":
             self._place(130, 480, 108, 860, 860)
-            self._hide(131)
+            self._place(131, 480, 108, 860, 860)
             for index, (control_id, _label) in enumerate(MENU):
                 self._place(control_id, 1448, 300 + index * 78, 438, 76)
         elif name == "home":
             # TitleOrb is 500px at (280,20). ContentRail cards are 142x140 with a 134x105 poster.
             self._place(201, 560, 40, 1000, 1000)
-            self._hide(202)
+            self._place(202, 560, 40, 1000, 1000)
             self._hide(205)
             for index, art_id in enumerate(HOME_ART):
                 top = 130 + index * 280
@@ -840,7 +856,7 @@ class SmoothWindow(xbmcgui.WindowXML):
                 self._place(HOME_BUTTONS[index], 66, top + 214, 268, 56)
         elif name == "details":
             self._place(301, 36, 140, 840, 840)
-            self._hide(302)
+            self._place(302, 36, 140, 840, 840)
             self._place(353, 960, 120, 900, 158)
             self._place(303, 960, 120, 900, 158)
             summary = ""
@@ -914,7 +930,7 @@ class SmoothWindow(xbmcgui.WindowXML):
         row = self.results[index]
         if row.get("resource_id"):
             try:
-                play_now(self.client, row["resource_id"], row)
+                play_now(self.client, row["resource_id"], row, self)
             except DisneyError as error:
                 _surface(error, self)
             return
@@ -1106,31 +1122,68 @@ class SmoothWindow(xbmcgui.WindowXML):
         mark.setPosition(button.getX() + max(0, button.getWidth() // 2 - 36), button.getY() + button.getHeight() - 6)
 
     def _apply_arc_hero(self, row, image_id):
-        logo = _local_image(row.get("logo") or "")
-        if logo:
-            import hashlib
-
-            key = hashlib.sha1(logo.encode("utf-8")).hexdigest()[:10]
-            dest = os.path.join(
-                os.environ.get("KODIDISNEY_SHOTS", "/tmp/kodidisney-shots"),
-                "arc-circle-%s-%s.png" % (image_id, key),
-            )
-            try:
-                art = render_mark_circle(logo, dest)
-            except Exception:
-                art = ""
-        else:
-            art = _circle(row.get("art") or row.get("poster") or "") or row.get("art") or row.get("poster") or ""
-        if not art:
+        url = display_art(row)
+        if not url:
             return
         try:
-            self.getControl(image_id).setImage(art, False)
+            self.getControl(image_id).setImage(url, True)
         except RuntimeError:
             pass
 
+    def _with_progress(self, row):
+        if not row or not self.client:
+            return row
+        try:
+            state = self.client.progress_for(row.get("resource_id") or "")
+        except Exception:
+            return row
+        return merge_progress(row, state)
+
+    def _nudge_list(self, control_id, attr, count, delta):
+        """Keep Up on the first row and Down on the last row from wrapping."""
+        previous = getattr(self, attr, 0)
+        try:
+            listing = self.getControl(control_id)
+            seen = listing.getSelectedPosition()
+        except RuntimeError:
+            listing = None
+            seen = previous
+        if seen is None or seen < 0:
+            seen = previous
+        wanted = season_step(previous, count, delta)
+        wrapped = (delta > 0 and previous >= max(0, count - 1) and seen == 0) or (
+            delta < 0 and previous <= 0 and count > 1 and seen == count - 1
+        )
+        if wrapped:
+            nxt = previous
+        elif seen == previous:
+            nxt = wanted
+        else:
+            nxt = wanted if seen != wanted else seen
+        setattr(self, attr, nxt)
+        if listing is not None and nxt != seen:
+            try:
+                listing.selectItem(nxt)
+            except RuntimeError:
+                pass
+
+    def refresh_progress(self):
+        """Playback stopped. Show Watched or the remaining time on the open screen."""
+        if self.view in ("home", "search", "continue") and self.results:
+            self.results = [self._with_progress(row) for row in self.results]
+            self._fill_rail(self.results)
+            self._sync_focused_row()
+        elif self.view == "episodes" and self.episode_rows:
+            self.episode_rows = [self._with_progress(row) for row in self.episode_rows]
+            self._fill_episode_list(self.episode_rows)
+            self._select_list(910, getattr(self, "episode_pos", 0))
+        elif self.view == "details" and self.hero:
+            self._apply_hero(self._with_progress(self.hero))
+
     def _open_seasons(self, item, rows):
         self._remember()
-        self.season_rows = [row for row in rows if row.get("season_id")]
+        self.season_rows = order_seasons([row for row in rows if row.get("season_id")])
+        self.season_pos = 0
         listing = self.getControl(820)
         listing.reset()
         for row in self.season_rows:
@@ -1143,9 +1196,9 @@ class SmoothWindow(xbmcgui.WindowXML):
             self.getControl(804).setText(item.get("synopsis") or item.get("plot") or "")
         except RuntimeError:
             pass
-        art = _circle(item.get("art") or "") or item.get("art") or ""
+        art = display_art(item)
         if art:
-            self.getControl(801).setImage(art, False)
+            self.getControl(801).setImage(art, True)
         self._show("seasons", remember=False)
 
     def _fill_named_list(self, control_id, rows):
@@ -1159,20 +1212,21 @@ class SmoothWindow(xbmcgui.WindowXML):
     def _fill_episode_list(self, rows):
         listing = self.getControl(910)
         listing.reset()
-        for row in rows:
-            listing.addItem(_episode_item(row))
+        for index, row in enumerate(rows):
+            listing.addItem(_episode_item(self._with_progress(row), index))
 
     def _open_episodes(self, season, rows, nxt):
         self._remember()
         self.episode_rows = [row for row in rows or [] if row.get("title")]
+        self.episode_pos = 0
         self.page_next = nxt
         self.season_item = season
         self._fill_episode_list(self.episode_rows)
         self.getControl(902).setLabel(season.get("title") or "")
         self.getControl(903).setLabel(season.get("title") or "Episodes")
-        art = _circle(season.get("art") or "") or season.get("art") or ""
+        art = display_art(season)
         if art:
-            self.getControl(901).setImage(art, False)
+            self.getControl(901).setImage(art, True)
         self._show("episodes", remember=False)
 
     def _activate_listed(self, rows, control_id):
@@ -1229,13 +1283,22 @@ class SmoothWindow(xbmcgui.WindowXML):
             _surface(error, self)
             return
         self.profile_rows = list(profiles)
+        avatars = {}
+        try:
+            avatars = self.client.avatar_map(self.profile_rows)
+        except DisneyError as error:
+            _surface(error, self)
         listing = self.getControl(1110)
         listing.reset()
         for row in self.profile_rows:
             name = row.get("name") or "Profile"
             if row.get("id") == active:
                 name += "  ·  active"
-            listing.addItem(xbmcgui.ListItem(label=name))
+            entry = xbmcgui.ListItem(label=name)
+            picture = avatars.get(row.get("avatar_id") or "") or ""
+            if picture:
+                entry.setArt({"thumb": picture, "icon": picture})
+            listing.addItem(entry)
         self._show("profiles")
 
     def _switch_listed_profile(self):
@@ -1244,12 +1307,13 @@ class SmoothWindow(xbmcgui.WindowXML):
             return
         row = self.profile_rows[index]
         try:
-            pin = None
+            pin = ""
             if row.get("pin"):
                 pin = xbmcgui.Dialog().input("Profile PIN", type=xbmcgui.INPUT_NUMERIC)
                 if not pin:
                     return
-            self.client.switch_profile(row.get("id") or "", pin)
+            if activate_profile(self.client, row, pin) != "switched":
+                return
         except DisneyError as error:
             _surface(error, self)
             return
@@ -1265,7 +1329,7 @@ class SmoothWindow(xbmcgui.WindowXML):
             self._note("This title has no play action.")
             return
         try:
-            play_now(self.client, resource, self.hero)
+            play_now(self.client, resource, self.hero, self)
         except DisneyError as error:
             _surface(error, self)
 
@@ -1617,10 +1681,28 @@ def _curve_plate(row, dest, rotation, color, font_px, max_width=280):
     return render_label(genre_caption((row or {}).get("title") or ""), dest, rotation, color, font_px)
 
 
-def _episode_item(row):
+def activate_profile(client, row, pin=""):
+    """Switch the Disney profile. A protected profile waits for a PIN."""
+    if not row or not row.get("id"):
+        return "missing"
+    if row.get("pin") and not pin:
+        return "pin"
+    client.switch_profile(row.get("id") or "", pin or None)
+    return "switched"
+
+
+def _episode_item(row, index=0):
     clock = watch_label(row.get("progress"), row.get("duration_ms") or 0)
     plot = row.get("plot") or ""
-    entry = xbmcgui.ListItem(label=row.get("title") or "Episode")
+    provided = int(row.get("episode_number") or 0)
+    entry = xbmcgui.ListItem(
+        label=episode_label(
+            row.get("title"),
+            provided,
+            row.get("season_number") or 0,
+            None if provided else index,
+        )
+    )
     entry.setLabel2("  ·  ".join(part for part in (plot, clock) if part))
     art = row.get("poster") or row.get("art") or ""
     if art:

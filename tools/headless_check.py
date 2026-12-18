@@ -336,6 +336,7 @@ def main():
     artwork_timeout_stays_quiet()
     landing_circle_has_a_clear_margin()
     landing_back_closes_immediately()
+    scott_0215_fixes()
 
 
 def otp_redeem_shape():
@@ -1414,6 +1415,133 @@ def landing_back_closes_immediately():
     one_press(Action(0, 61467))
     print("== landing back ==")
     print(" closed", 92, 10, "escape")
+
+
+def scott_0215_fixes():
+    """Profile chooser, direct artwork URLs, episode numbers, season ends, and play time."""
+    import tempfile
+
+    from PIL import Image
+
+    from resources.lib.disney import (
+        Client,
+        display_art,
+        episode_label,
+        fetch_bytes,
+        merge_progress,
+        progress_record,
+        season_step,
+        titles,
+        watch_label,
+    )
+    from resources.lib.ui import activate_profile
+
+    skin = os.path.join(ADDON, "resources", "skins", "Default", "1080i", "SmoothHome.xml")
+    xml = open(skin, encoding="utf-8").read()
+    if 'id="134"' not in xml or "<onleft>134</onleft>" not in xml:
+        raise SystemExit("profile circle is not a D-pad target")
+    if 'id="1110"' not in xml or "ListItem.Art(thumb)" not in xml:
+        raise SystemExit("profile chooser has no avatar")
+
+    class Switch(object):
+        def __init__(self):
+            self.calls = []
+
+        def switch_profile(self, profile_id, pin=None):
+            self.calls.append((profile_id, pin))
+
+    client = Switch()
+    if activate_profile(client, {"id": "kids", "name": "Kids", "pin": False}) != "switched":
+        raise SystemExit("profile did not switch")
+    if activate_profile(client, {"id": "pin", "pin": True}, "") != "pin":
+        raise SystemExit("pin was skipped")
+    if activate_profile(client, {"id": "pin", "pin": True}, "1234") != "switched":
+        raise SystemExit("pin profile did not switch")
+    if client.calls != [("kids", None), ("pin", "1234")]:
+        raise SystemExit(client.calls)
+
+    calls = []
+    import resources.lib.disney as disney_mod
+
+    original = disney_mod.fetch_bytes
+
+    def boom(*_args, **_kwargs):
+        calls.append("download")
+        raise AssertionError("artwork download blocked the screen")
+
+    disney_mod.fetch_bytes = boom
+    try:
+        hero = display_art({"art": "", "poster": "https://cdn.example/poster.jpg", "title": "Andor"})
+        direct = display_art({"art": "https://cdn.example/hero.jpg", "poster": "https://cdn.example/poster.jpg"})
+    finally:
+        disney_mod.fetch_bytes = original
+    if calls or hero != "https://cdn.example/poster.jpg" or direct != "https://cdn.example/hero.jpg":
+        raise SystemExit("art %s %s %s" % (hero, direct, calls))
+    if hero == direct:
+        raise SystemExit("two titles would share one texture filename")
+    page = {
+        "type": "view",
+        "visuals": {
+            "title": "Only A Tile",
+            "artwork": {"standard": {"tile": {"0.71": {"imageId": "TILE_ONLY"}}}},
+        },
+        "actions": [{"type": "playback", "resourceId": "tile"}],
+    }
+    tiled = titles(page)
+    if not tiled or "TILE_ONLY" not in tiled[0]["art"]:
+        raise SystemExit("tile fallback %s" % tiled)
+    cut = Image.open(os.path.join(ADDON, "resources", "skins", "Default", "media", "circle_cutout.png")).convert("RGBA")
+    width, height = cut.size
+    if cut.getpixel((0, 0))[3] == 0 or cut.getpixel((width // 2, height // 2))[3] != 0:
+        raise SystemExit("cutout is not a frame with a clear hole")
+
+    first = {
+        "type": "view",
+        "visuals": {"title": "The Rescue", "episodeNumber": 1, "seasonNumber": 1},
+        "actions": [{"type": "playback", "resourceId": "e1"}],
+    }
+    second = {
+        "type": "view",
+        "visuals": {"title": "The Next", "metastringParts": {"episodeNumber": 2}},
+        "actions": [{"type": "playback", "resourceId": "e2"}],
+    }
+    one = titles(first)[0]
+    two = titles(second)[0]
+    label_one = episode_label(one["title"], one["episode_number"], one["season_number"])
+    label_two = episode_label(two["title"], two["episode_number"], two["season_number"], 1)
+    if "E1" not in label_one or "E2" not in label_two:
+        raise SystemExit("%s / %s" % (label_one, label_two))
+    omitted = episode_label("Cold Open", 0, 1, 0)
+    if not omitted.startswith("S1 E1"):
+        raise SystemExit(omitted)
+
+    if season_step(0, 4, -1) != 0 or season_step(3, 4, 1) != 3 or season_step(1, 4, 1) != 2:
+        raise SystemExit("season wrap")
+    if xml.count("<wrap>false</wrap>") < 2:
+        raise SystemExit("season list can still wrap in the skin")
+
+    partial = progress_record(30000, 100000, False)
+    almost = progress_record(95000, 100000, False)
+    ended = progress_record(10000, 100000, True)
+    unstarted = progress_record(0, 100000, False)
+    if partial["watched"] or partial["position"] != 30 or not almost["watched"] or not ended["watched"]:
+        raise SystemExit("record %s %s %s" % (partial, almost, ended))
+    if watch_label(merge_progress({}, partial)["progress"], 100000) != "~0:30 played  ·  ~1:10 left":
+        raise SystemExit(watch_label(merge_progress({}, partial)["progress"], 100000))
+    if watch_label(merge_progress({}, almost)["progress"], 100000) != "Watched":
+        raise SystemExit("almost was not watched")
+    if watch_label(merge_progress({}, unstarted)["progress"], 100000) != "Unwatched":
+        raise SystemExit("unstarted")
+    folder = tempfile.mkdtemp()
+    store = Client(folder)
+    store.save_session("access-token", "refresh-token", "profile-1")
+    store.remember_progress("andor", 30000, 100000, False, {"title": "Andor", "resource_id": "andor"})
+    saved = json.loads(open(os.path.join(folder, "progress.json"), encoding="utf-8").read())
+    row = saved["positions"]["profile-1"]["andor"]
+    if row["position"] != 30 or row["duration"] != 100 or row["watched"]:
+        raise SystemExit(row)
+    print("== scott 0.2.15 ==")
+    print(" profile", client.calls[-1], "art", hero, "episodes", label_one, label_two)
 
 
 if __name__ == "__main__":
