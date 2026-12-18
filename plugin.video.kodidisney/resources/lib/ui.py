@@ -29,15 +29,35 @@ MENU_ART = (140, 141, 142, 143, 144)
 GENRES = (311, 312, 313, 314)
 SEARCH_BUTTONS = (410, 411, 412, 413, 414, 415)
 BRANDS = (510, 511, 512, 513, 514, 515)
+GENRE_BUTTONS = (610, 611, 612, 613, 614, 615)
 VIEWS = {
     "signin": 100,
     "menu": 110,
     "home": 200,
     "details": 300,
-    "search": 400,
+    "search": 200,
     "brands": 500,
+    "genres": 600,
+    "seasons": 800,
+    "episodes": 900,
+    "settings": 1000,
+    "profiles": 1100,
+    "continue": 200,
 }
-FOCUS = {"signin": 102, "menu": 111, "home": 700, "details": 306, "search": 410, "brands": 510}
+FOCUS = {
+    "signin": 102,
+    "menu": 111,
+    "home": 700,
+    "details": 306,
+    "search": 700,
+    "brands": 510,
+    "genres": 610,
+    "seasons": 820,
+    "episodes": 910,
+    "settings": 1011,
+    "profiles": 1110,
+    "continue": 700,
+}
 
 
 def _modal_busy():
@@ -106,6 +126,13 @@ class SmoothWindow(xbmcgui.WindowXML):
         self.opened = False
         self.finished = False
         self.brand_rows = []
+        self.genre_rows = []
+        self.genre_start = 0
+        self.season_rows = []
+        self.episode_rows = []
+        self.profile_rows = []
+        self.screen_title = "For You"
+        self.history = []
         self._click_from_button = None
 
     def close(self):
@@ -115,6 +142,11 @@ class SmoothWindow(xbmcgui.WindowXML):
     def onInit(self):
         self.opened = True
         self._mock = _showcase_titles() if self.showcase else []
+        if os.environ.get("KODIDISNEY_TOUR") == "1":
+            self.showcase = True
+            self._mock = _showcase_titles()
+            self._tour()
+            return
         if self.showcase:
             self._apply_hero(self._mock[0], art=_mock_art("menu-hero"))
             self._fill_menu(self._mock)
@@ -153,7 +185,33 @@ class SmoothWindow(xbmcgui.WindowXML):
             self._open_named("Watchlist")
         elif control_id == 116:
             self._open_named("Continue Watching")
-        elif control_id in (134, 205, 306, 316):
+        elif control_id == 117 or control_id == 711:
+            self._search("")
+        elif control_id == 127:
+            self._open_settings()
+        elif control_id == 128 or control_id == 1015:
+            self._sign_out()
+        elif control_id == 134:
+            self._open_profiles()
+        elif control_id == 530 or control_id == 710:
+            self._open_genres()
+        elif control_id == 531 or control_id == 630:
+            self._open_home()
+        elif control_id in BRANDS:
+            self._activate(self._arc_item(BRANDS, self.brand_rows, control_id))
+        elif control_id in GENRE_BUTTONS:
+            self._activate(self._arc_item(GENRE_BUTTONS, self._genre_window(), control_id))
+        elif control_id == 713:
+            self._activate_focused_row()
+        elif control_id == 820:
+            self._activate_listed(self.season_rows, 820)
+        elif control_id == 910:
+            self._activate_listed(self.episode_rows, 910)
+        elif control_id == 1110:
+            self._switch_listed_profile()
+        elif control_id in (1011, 1012, 1013, 1014, 1016):
+            self._settings_click(control_id)
+        elif control_id in (205, 306, 316):
             self._play_hero()
         elif control_id == 308:
             self._play_trailer()
@@ -183,6 +241,14 @@ class SmoothWindow(xbmcgui.WindowXML):
                 self._handle_click(self.getFocusId())
             return
         self._click_from_button = None
+        if self.view == "genres" and action_id == 1 and self.getFocusId() == 610 and self.genre_start > 0:
+            self.genre_start -= 1
+            self._paint_genres()
+        elif self.view == "genres" and action_id == 2 and self.getFocusId() == 615 and self.genre_start + 6 < len(self.genre_rows):
+            self.genre_start += 1
+            self._paint_genres()
+        elif self.view in ("brands", "genres") and action_id in (1, 2):
+            self._sync_arc_focus()
         if action_id in (9, 10, 92):
             self._back()
             return
@@ -215,15 +281,17 @@ class SmoothWindow(xbmcgui.WindowXML):
             )
 
     def _back(self):
-        if self.view == "details":
-            self._show(self.origin if self.origin in VIEWS else "menu")
+        if self.history:
+            self._show(self.history.pop(), remember=False)
             return
         if self.view not in ("menu", "signin"):
-            self._show("menu" if self.client and self.client.load_session() else "signin")
+            self._show("menu" if self.client and self.client.load_session() else "signin", remember=False)
             return
         self.close()
 
-    def _show(self, name):
+    def _show(self, name, remember=True):
+        if remember and self.view and self.view != name:
+            self.history.append(self.view)
         self.view = name
         self.setProperty("SmoothView", name)
         try:
@@ -346,13 +414,13 @@ class SmoothWindow(xbmcgui.WindowXML):
         except DisneyError as error:
             _surface(error, self)
             return
-        self._open_rows(page["rows"], page["next"])
+        self._open_rows(page["rows"], page["next"], "For You")
 
     def _open_named(self, label):
         try:
             if label == "Continue Watching":
                 page = self.client.continue_page()
-                self._open_rows(page["rows"], page["next"])
+                self._open_rows(page["rows"], page["next"], "Continue watching", "continue")
                 return
             if label == "Watchlist":
                 rows = self.client.watchlist_titles()
@@ -365,26 +433,57 @@ class SmoothWindow(xbmcgui.WindowXML):
         except DisneyError as error:
             _surface(error, self)
             return
-        self._open_rows(rows)
+        self._open_rows(rows, title=label)
 
     def _open_brands(self):
         try:
-            rows = list(self.client.brand_rows()) + list(self.client.genre_rows())
+            self.brand_rows = list(self.client.brand_rows())
         except DisneyError as error:
             _surface(error, self)
             return
-        self._open_rows(rows)
+        for index, control_id in enumerate(BRANDS):
+            button = self.getControl(control_id)
+            if index < len(self.brand_rows):
+                button.setLabel(self.brand_rows[index].get("title") or "")
+                button.setVisible(True)
+            else:
+                button.setLabel("")
+                button.setVisible(False)
+        self._show("brands")
+        if self.brand_rows:
+            self._apply_arc_hero(self.brand_rows[0], 501)
+            self._mark_under(510)
 
-    def _open_rows(self, rows, nxt=None):
+    def _open_genres(self):
+        try:
+            self.genre_rows = list(self.client.genre_rows())
+        except DisneyError as error:
+            _surface(error, self)
+            return
+        self.genre_start = 0
+        self._paint_genres()
+        self._show("genres")
+
+    def _open_rows(self, rows, nxt=None, title="For You", view="home"):
         rows = [row for row in rows or [] if row.get("title")]
+        self.screen_title = title
+        try:
+            self.getControl(712).setLabel(title)
+        except RuntimeError:
+            pass
         if not rows:
-            _surface(DisneyError("home", api_message="Disney+ did not return any titles."), self)
+            self.results = []
+            self.page_next = None
+            self._fill_rail([])
+            self._show(view)
+            empty = "Search for a movie or show" if view == "search" else "No titles available"
+            self._note(empty)
             return
         self.results = list(rows)
         self.page_next = nxt
         self._fill_rail(self.results)
         self.origin = "menu"
-        self._show("home")
+        self._show(view)
         self._apply_hero(self.results[0])
 
     def _fill_rail(self, rows):
@@ -427,25 +526,31 @@ class SmoothWindow(xbmcgui.WindowXML):
 
     def _activate(self, item):
         try:
+            if not item:
+                return
             if item.get("feed"):
                 page = self.client.browse_feed(item["feed"])
-                self._open_rows(page["rows"], page["next"])
+                self._open_rows(page["rows"], page["next"], item.get("title") or "Genre")
+                return
+            if item.get("season_id") and item.get("resource_id"):
+                self._apply_hero(item)
+                self._show("details")
                 return
             if item.get("season_id"):
                 page = self.client.catalog_page("season", item["season_id"])
-                self._open_rows(page["rows"], page["next"])
+                self._open_episodes(item, page["rows"], page["next"])
                 return
             if item.get("set_id") and not item.get("resource_id"):
                 page = self.client.catalog_page("set", item["set_id"])
-                self._open_rows(page["rows"], page["next"])
+                self._open_rows(page["rows"], page["next"], item.get("title") or "Titles")
                 return
             if item.get("deeplink_id") and not item.get("resource_id"):
-                self._open_rows(self.client.browse_ref("deeplink", item["deeplink_id"]))
+                self._open_rows(self.client.browse_ref("deeplink", item["deeplink_id"]), title=item.get("title") or "Titles")
                 return
             if item.get("page_id") and not item.get("resource_id"):
                 rows = self.client.browse_ref("page", item["page_id"])
                 if any(row.get("season_id") for row in rows):
-                    self._open_rows(rows)
+                    self._open_seasons(item, rows)
                     return
         except DisneyError as error:
             _surface(error, self)
@@ -485,7 +590,7 @@ class SmoothWindow(xbmcgui.WindowXML):
         if not text and not self.showcase:
             text = xbmcgui.Dialog().input("Search Disney+")
         if self.showcase:
-            self._open_rows(self._mock)
+            self._open_rows(self._mock, title="Search", view="search")
             return
         if not text:
             return
@@ -494,7 +599,7 @@ class SmoothWindow(xbmcgui.WindowXML):
         except DisneyError as error:
             _surface(error, self)
             return
-        self._open_rows(items or [])
+        self._open_rows(items or [], title="Search", view="search")
 
     def _play_trailer(self):
         if self.showcase or not self.hero:
@@ -541,13 +646,8 @@ class SmoothWindow(xbmcgui.WindowXML):
     def _layout(self, name):
         """Positions follow TvUi's 960x540 stage, doubled for 1920x1080."""
         if name == "menu":
-            for control_id in MENU_ART:
-                self._hide(control_id)
             self._place(130, 480, 108, 860, 860)
             self._hide(131)
-            self._hide(134)
-            self._hide(152)
-            self._hide(132)
             for index, (control_id, _label) in enumerate(MENU):
                 self._place(control_id, 1448, 300 + index * 78, 438, 76)
         elif name == "home":
@@ -595,10 +695,195 @@ class SmoothWindow(xbmcgui.WindowXML):
             self._place(318, 1478, y, 264, 78)
             self._place(319, 960, y + 78 + 28, 876, 36)
         elif name == "brands":
-            # genreGuide() is moveTo(220,356) quadTo(480,500,740,356), doubled.
-            slots = ((411, 743), (654, 812), (898, 849), (1141, 853), (1384, 825), (1627, 763))
+            slots = ((392, 704), (559, 771), (725, 808), (892, 815), (1058, 793), (1245, 733))
             for control_id, (x, y) in zip(BRANDS, slots):
-                self._place(control_id, x, y, 220, 48)
+                self._place(control_id, x, y, 220, 80)
+
+    def _arc_item(self, buttons, rows, control_id):
+        if not rows or control_id not in buttons:
+            return None
+        index = buttons.index(control_id)
+        if 0 <= index < len(rows):
+            return rows[index]
+        return None
+
+    def _genre_window(self):
+        return self.genre_rows[self.genre_start:self.genre_start + 6]
+
+    def _paint_genres(self):
+        window = self._genre_window()
+        for index, control_id in enumerate(GENRE_BUTTONS):
+            button = self.getControl(control_id)
+            if index < len(window):
+                title = window[index].get("title") or ""
+                if title.lower() == "action/adventure":
+                    title = "Action"
+                button.setLabel(title)
+                button.setVisible(True)
+            else:
+                button.setLabel("")
+                button.setVisible(False)
+        total = len(self.genre_rows)
+        label = "" if total <= 6 else "%s / %s" % (self.genre_start + 1, total)
+        try:
+            self.getControl(631).setLabel(label)
+        except RuntimeError:
+            pass
+        if window:
+            self._apply_arc_hero(window[min(len(window) - 1, 0)], 601)
+
+    def _sync_arc_focus(self):
+        focus = self.getFocusId()
+        if self.view == "brands" and focus in BRANDS:
+            item = self._arc_item(BRANDS, self.brand_rows, focus)
+            if item:
+                self._apply_arc_hero(item, 501)
+                self._mark_under(focus)
+        elif self.view == "genres" and focus in GENRE_BUTTONS:
+            item = self._arc_item(GENRE_BUTTONS, self._genre_window(), focus)
+            if item:
+                self._apply_arc_hero(item, 601)
+                total = len(self.genre_rows)
+                if total > 6:
+                    index = self.genre_start + GENRE_BUTTONS.index(focus) + 1
+                    self.getControl(631).setLabel("%s / %s" % (index, total))
+
+    def _mark_under(self, button_id, mark_id=519):
+        try:
+            button = self.getControl(button_id)
+            mark = self.getControl(mark_id)
+        except RuntimeError:
+            return
+        mark.setPosition(button.getX() + max(0, button.getWidth() // 2 - 36), button.getY() + button.getHeight() - 6)
+
+    def _apply_arc_hero(self, row, image_id):
+        art = _circle(row.get("art") or row.get("poster") or "") or row.get("art") or row.get("poster") or ""
+        if not art:
+            return
+        try:
+            self.getControl(image_id).setImage(art, False)
+        except RuntimeError:
+            pass
+
+    def _open_seasons(self, item, rows):
+        self.season_rows = [row for row in rows if row.get("season_id")]
+        listing = self.getControl(820)
+        listing.reset()
+        for row in self.season_rows:
+            entry = xbmcgui.ListItem(label=row.get("title") or "Season")
+            entry.setLabel2(row.get("plot") or row.get("meta") or "")
+            listing.addItem(entry)
+        self.getControl(802).setLabel(item.get("title") or "")
+        self.getControl(803).setLabel(item.get("meta") or "")
+        try:
+            self.getControl(804).setText(item.get("synopsis") or item.get("plot") or "")
+        except RuntimeError:
+            pass
+        art = _circle(item.get("art") or "") or item.get("art") or ""
+        if art:
+            self.getControl(801).setImage(art, False)
+        self._show("seasons")
+
+    def _open_episodes(self, season, rows, nxt):
+        self.episode_rows = [row for row in rows or [] if row.get("title")]
+        self.page_next = nxt
+        listing = self.getControl(910)
+        listing.reset()
+        for row in self.episode_rows:
+            entry = xbmcgui.ListItem(label=row.get("title") or "Episode")
+            entry.setLabel2(row.get("plot") or "")
+            art = row.get("poster") or row.get("art") or ""
+            if art:
+                entry.setArt({"thumb": art, "icon": art})
+            listing.addItem(entry)
+        self.getControl(902).setLabel(season.get("title") or "")
+        self.getControl(903).setLabel(season.get("title") or "Episodes")
+        art = _circle(season.get("art") or "") or season.get("art") or ""
+        if art:
+            self.getControl(901).setImage(art, False)
+        self._show("episodes")
+
+    def _activate_listed(self, rows, control_id):
+        index = self.getControl(control_id).getSelectedPosition()
+        if 0 <= index < len(rows):
+            self._activate(rows[index])
+
+    def _activate_focused_row(self):
+        if not self.results:
+            return
+        index = self.getControl(700).getSelectedPosition()
+        if 0 <= index < len(self.results):
+            self._activate(self.results[index])
+
+    def _open_settings(self):
+        addon = xbmcaddon.Addon()
+        quality = addon.getSetting("quality") or "regular"
+        self.getControl(1011).setLabel("Video quality: %s" % ("High" if quality == "high" else "Standard"))
+        self.getControl(1012).setLabel("Background trailers: %s" % ("On" if addon.getSetting("previews") != "false" else "Off"))
+        self.getControl(1013).setLabel("Remember audio and subtitles: %s" % ("On" if addon.getSetting("remember") != "false" else "Off"))
+        self.getControl(1016).setLabel("About Smooth Disney+ %s" % (addon.getAddonInfo("version") or ""))
+        self._show("settings")
+
+    def _settings_click(self, control_id):
+        addon = xbmcaddon.Addon()
+        if control_id == 1011:
+            addon.setSetting("quality", "regular" if addon.getSetting("quality") == "high" else "high")
+            if self.client:
+                self.client.quality = addon.getSetting("quality") or "regular"
+        elif control_id == 1012:
+            addon.setSetting("previews", "false" if addon.getSetting("previews") != "false" else "true")
+        elif control_id == 1013:
+            addon.setSetting("remember", "false" if addon.getSetting("remember") != "false" else "true")
+        elif control_id == 1014:
+            if self.client:
+                self.client.clear_local_progress()
+            self._note("Playback positions cleared on this TV.")
+            return
+        elif control_id == 1016:
+            self._note(self.getControl(1016).getLabel())
+            return
+        self._open_settings()
+
+    def _sign_out(self):
+        if self.client:
+            self.client.clear_session()
+        self.history = []
+        self._show("signin", remember=False)
+
+    def _open_profiles(self):
+        try:
+            profiles, active = self.client.profiles()
+        except DisneyError as error:
+            _surface(error, self)
+            return
+        self.profile_rows = list(profiles)
+        listing = self.getControl(1110)
+        listing.reset()
+        for row in self.profile_rows:
+            name = row.get("name") or "Profile"
+            if row.get("id") == active:
+                name += "  ·  active"
+            listing.addItem(xbmcgui.ListItem(label=name))
+        self._show("profiles")
+
+    def _switch_listed_profile(self):
+        index = self.getControl(1110).getSelectedPosition()
+        if index < 0 or index >= len(self.profile_rows):
+            return
+        row = self.profile_rows[index]
+        try:
+            pin = None
+            if row.get("pin"):
+                pin = xbmcgui.Dialog().input("Profile PIN", type=xbmcgui.INPUT_NUMERIC)
+                if not pin:
+                    return
+            self.client.switch_profile(row.get("id") or "", pin)
+        except DisneyError as error:
+            _surface(error, self)
+            return
+        self.history = []
+        self._show("menu", remember=False)
+        self._load_avatar()
 
     def _play_hero(self):
         if self.showcase or not self.hero:
@@ -618,6 +903,58 @@ class SmoothWindow(xbmcgui.WindowXML):
         mark.setPosition(button.getX() + 2, button.getY() + 18)
         mark.setWidth(6)
         mark.setHeight(max(24, button.getHeight() - 36))
+
+    def _tour(self):
+        """Walk every Smooth-Dis screen with local artwork and save screenshots."""
+        folder = "/opt/cursor/artifacts"
+        try:
+            os.makedirs(folder)
+        except OSError:
+            pass
+        hero = _mock_art("hero") or ""
+        if hero:
+            circle = _circle(hero, title="Silver Orchard", meta="TV-MA  ·  2025") or hero
+            self.getControl(130).setImage(circle, False)
+        self.getControl(140).setLabel("Scott")
+        self._show("menu", remember=False)
+        self._snap(folder, "landing")
+        self._open_rows(self._mock, title="For You")
+        self._snap(folder, "for-you")
+        names = ("Disney", "Pixar", "Marvel", "Star Wars", "National Geographic", "The Simpsons")
+        self.brand_rows = [{"title": name, "art": hero, "set_id": "brand-%s" % index} for index, name in enumerate(names)]
+        for index, control_id in enumerate(BRANDS):
+            self.getControl(control_id).setLabel(names[index])
+            self.getControl(control_id).setVisible(True)
+        if hero:
+            self.getControl(501).setImage(_circle(hero) or hero, False)
+        self._show("brands")
+        self._mark_under(510)
+        self._snap(folder, "disney-arc")
+        genres = ("Action", "Comedy", "Drama", "Documentary", "Kids", "Sci-Fi")
+        self.genre_rows = [{"title": name, "set_id": "genre-%s" % index} for index, name in enumerate(genres)]
+        self.genre_start = 0
+        self._paint_genres()
+        self._show("genres")
+        self._snap(folder, "genres")
+        self._apply_hero(self._mock[0], art=hero)
+        self._show("details")
+        self._snap(folder, "details")
+        seasons = [{"title": "Season %s" % number, "season_id": "s%s" % number, "plot": "Episodes in this season"} for number in range(1, 6)]
+        self._open_seasons(self._mock[0], seasons)
+        self._snap(folder, "seasons")
+        self._open_episodes({"title": "Season 1", "art": hero}, self._mock, None)
+        self._snap(folder, "episodes")
+        self._open_rows(self._mock, title="Search", view="search")
+        self._snap(folder, "search")
+        self._open_settings()
+        self._snap(folder, "settings")
+        xbmc.executebuiltin("Quit")
+
+    def _snap(self, folder, name):
+        xbmc.executebuiltin("Dialog.Close(busydialog,true)")
+        xbmc.sleep(600)
+        xbmc.executebuiltin("TakeScreenshot(%s/%s.png,false)" % (folder, name))
+        xbmc.sleep(800)
 
     def _capture(self):
         folder = os.environ.get("KODIDISNEY_SHOTS", "/tmp/kodidisney-shots")

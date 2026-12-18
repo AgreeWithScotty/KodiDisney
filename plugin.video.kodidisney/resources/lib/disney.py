@@ -261,6 +261,9 @@ class Client(object):
         except OSError:
             pass
 
+    def clear_local_progress(self):
+        self._write_progress_store({})
+
     def clear_session(self):
         path = self._session_path()
         if path.is_file():

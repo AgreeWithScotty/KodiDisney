@@ -1,3 +1,9 @@
+0.2.12
+- Landing matches Smooth-Dis: profile circle, For You through Continue Watching, Search, and Settings.
+- For You, Hulu, ESPN, Watchlist, Continue Watching, and Search use the left poster rail and the 500px TitleOrb.
+- Disney+ is the brand arc again, with a Genres arc beside it. Seasons and episodes have their own screens.
+- Settings covers video quality, trailer and audio preferences, clearing positions on this TV, sign out, and About.
+
 0.2.11
 - Title text no longer calls FreeTypeFont.getbbox. Older Pillow uses textbbox, getsize, or textsize.
 - Image resize uses LANCZOS, then ANTIALIAS, when Image.Resampling is missing.
