@@ -102,6 +102,7 @@ class SmoothWindow(xbmcgui.WindowXML):
         self._paint_seq = 0
         self.opened = False
         self.finished = False
+        self.brand_rows = []
 
     def close(self):
         self.finished = True
@@ -133,20 +134,27 @@ class SmoothWindow(xbmcgui.WindowXML):
         if control_id == 111:
             self._open_home()
         elif control_id == 112:
-            self._show("brands")
-        elif control_id in (113, 114, 115, 116):
-            self._note("That section is not in this Kodi build.")
+            self._open_brands()
+        elif control_id == 113:
+            self._open_named("Hulu")
+        elif control_id == 114:
+            self._open_named("ESPN")
+        elif control_id == 115:
+            self._open_named("Watchlist")
+        elif control_id == 116:
+            self._open_named("Continue Watching")
         elif control_id in (134, 205, 306, 316):
             self._play_hero()
         elif control_id == 308:
             self._play_trailer()
         elif control_id == 318:
-            self._note("Watchlist changes are not in this Kodi build.")
+            self._save_watchlist()
         elif control_id in HOME_BUTTONS or control_id in SEARCH_BUTTONS:
             self._open_result(_button_index(control_id))
         elif control_id in BRANDS:
-            label = self.getControl(control_id).getLabel()
-            self._search(label)
+            index = BRANDS.index(control_id)
+            if index < len(self.brand_rows):
+                self._activate(self.brand_rows[index])
 
     def onAction(self, action):
         action_id = action.getId()
@@ -292,15 +300,96 @@ class SmoothWindow(xbmcgui.WindowXML):
         self.origin = "menu"
         self._show("home")
 
+    def _open_named(self, label):
+        try:
+            if label == "Continue Watching":
+                rows = self.client.continue_watching()
+            elif label == "Watchlist":
+                rows = self.client.watchlist_titles()
+            elif label == "Hulu":
+                rows = self.client.hulu_studios()
+            elif label == "ESPN":
+                rows = self.client.espn_titles()
+            else:
+                rows = []
+        except DisneyError as error:
+            _surface(error)
+            return
+        self._open_rows(rows)
+
+    def _open_brands(self):
+        try:
+            rows = self.client.brand_rows()
+        except DisneyError as error:
+            _surface(error)
+            return
+        self.brand_rows = list(rows)[: len(BRANDS)]
+        for index, control_id in enumerate(BRANDS):
+            item = self.brand_rows[index] if index < len(self.brand_rows) else None
+            self.getControl(control_id).setLabel(item["title"] if item else "")
+            self.getControl(control_id).setVisible(bool(item))
+        self._show("brands")
+
+    def _open_rows(self, rows):
+        rows = [row for row in rows or [] if row.get("title")]
+        if not rows:
+            _surface(DisneyError("home", api_message="Disney+ did not return any titles."))
+            return
+        self.results = list(rows)[:6]
+        self._apply_hero(self.results[0])
+        self._fill_home(self.results[1:] or self.results[:6])
+        self.origin = "menu"
+        self._show("home")
+
+    def _activate(self, item):
+        try:
+            if item.get("season_id"):
+                self._open_rows(self.client.browse_ref("season", item["season_id"]))
+                return
+            if item.get("set_id") and not item.get("resource_id"):
+                self._open_rows(self.client.browse_ref("set", item["set_id"]))
+                return
+            if item.get("deeplink_id") and not item.get("resource_id"):
+                self._open_rows(self.client.browse_ref("deeplink", item["deeplink_id"]))
+                return
+            if item.get("page_id") and not item.get("resource_id"):
+                rows = self.client.browse_ref("page", item["page_id"])
+                if any(row.get("season_id") for row in rows):
+                    self._open_rows(rows)
+                    return
+        except DisneyError as error:
+            _surface(error)
+            return
+        self.origin = self.view if self.view in ("home", "search", "brands") else "menu"
+        self._apply_hero(item)
+        self._show("details")
+
+    def _save_watchlist(self):
+        item = self.hero or {}
+        if item.get("save_page") is None or item.get("save_action") is None:
+            _surface(DisneyError("watchlist_update", api_message="This title has no watchlist action."))
+            return
+        choice = xbmcgui.Dialog().select("Watchlist", ["Add to Watchlist", "Remove from Watchlist"])
+        if choice < 0:
+            return
+        try:
+            self.client.save_watchlist(item["save_page"], item["save_action"], choice == 0)
+        except DisneyError as error:
+            _surface(error)
+            return
+        xbmcgui.Dialog().notification(
+            "Smooth Disney+",
+            "Added to Watchlist" if choice == 0 else "Removed from Watchlist",
+            xbmcgui.NOTIFICATION_INFO,
+            4000,
+        )
+
     def _open_result(self, index):
         if index < 0 or index >= len(self.results):
             if self.view == "search":
                 self._search("")
             return
-        item = self.results[index]
-        self.origin = self.view if self.view in ("home", "search", "brands") else "menu"
-        self._apply_hero(item)
-        self._show("details")
+        self._activate(self.results[index])
 
     def _search(self, text):
         if not text and not self.showcase:

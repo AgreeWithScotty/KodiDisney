@@ -328,6 +328,7 @@ def main():
     directory_call_does_not_open_the_window(profile)
     refused_window_returns(profile)
     artwork_and_avatar_follow_android()
+    former_stubs_call_disney()
 
 
 def otp_redeem_shape():
@@ -813,6 +814,195 @@ def artwork_and_avatar_follow_android():
     print("== artwork and avatar ==")
     print(" hero", hero)
     print(" avatar", image)
+
+
+def former_stubs_call_disney():
+    """Every former placeholder action hits a Disney catalog call and returns titles."""
+    import os
+    import tempfile
+
+    addon = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "plugin.video.kodidisney"))
+    for folder, _dirs, names in os.walk(addon):
+        for name in names:
+            if not name.endswith((".py", ".xml", ".txt", ".po")):
+                continue
+            text = open(os.path.join(folder, name), encoding="utf-8").read()
+            if "wasn't included in this build" in text or "not in this Kodi build" in text:
+                raise SystemExit("placeholder still in %s" % name)
+
+    from resources.lib.disney import BRAND_SET, Client
+
+    calls = []
+
+    def transport(url, payload, headers):
+        calls.append(url)
+        if url.endswith("/globalNav"):
+            return {
+                "data": {
+                    "items": [
+                        {"title": "Hulu", "actions": [{"type": "browse", "pageId": "hulu-page"}]},
+                        {"title": "ESPN", "actions": [{"type": "browse", "pageId": "espn-page"}]},
+                    ]
+                }
+            }
+        if "refId=home" in url:
+            return {"data": {"deeplink": {"actions": [{"type": "browse", "pageId": "home-page"}]}}}
+        if "refId=watchlist" in url:
+            return {"data": {"deeplink": {"actions": [{"type": "browse", "pageId": "wl-page"}]}}}
+        if "home-page" in url:
+            return {
+                "data": {
+                    "page": {
+                        "containers": [
+                            {"type": "set", "id": "cw-set", "visuals": {"title": "Continue Watching"}},
+                        ]
+                    }
+                }
+            }
+        if "cw-set" in url:
+            return {
+                "data": {
+                    "set": {
+                        "items": [
+                            {
+                                "type": "view",
+                                "infoBlock": "page-cw",
+                                "visuals": {"title": "In Progress"},
+                                "actions": [
+                                    {"type": "playback", "resourceId": "res-cw"},
+                                    {"type": "modifySaves", "infoBlock": "act-cw"},
+                                ],
+                            }
+                        ]
+                    }
+                }
+            }
+        if "wl-page" in url:
+            return {"data": {"page": {"containers": [{"type": "set", "id": "wl-set", "visuals": {"title": "Watchlist"}}]}}}
+        if "wl-set" in url:
+            return {
+                "data": {
+                    "set": {
+                        "items": [
+                            {
+                                "type": "view",
+                                "visuals": {"title": "Saved Show"},
+                                "actions": [{"type": "playback", "resourceId": "res-saved"}],
+                            }
+                        ]
+                    }
+                }
+            }
+        if "hulu-page" in url:
+            return {
+                "data": {
+                    "page": {
+                        "containers": [
+                            {"type": "set", "id": "studios-set", "visuals": {"title": "Studios and Networks"}}
+                        ]
+                    }
+                }
+            }
+        if "studios-set" in url:
+            return {
+                "data": {
+                    "set": {
+                        "items": [
+                            {
+                                "type": "view",
+                                "visuals": {"title": "FX"},
+                                "actions": [{"type": "browse", "pageId": "fx-page"}],
+                            }
+                        ]
+                    }
+                }
+            }
+        if "espn-page" in url:
+            return {
+                "data": {
+                    "page": {
+                        "items": [
+                            {
+                                "type": "view",
+                                "visuals": {"title": "NFL Live"},
+                                "actions": [{"type": "playback", "resourceId": "res-nfl"}],
+                            }
+                        ]
+                    }
+                }
+            }
+        if BRAND_SET in url:
+            return {
+                "data": {
+                    "set": {
+                        "items": [
+                            {"type": "set", "id": "pixar-set", "visuals": {"title": "Pixar"}},
+                        ]
+                    }
+                }
+            }
+        if "/season/" in url:
+            return {
+                "data": {
+                    "season": {
+                        "items": [
+                            {
+                                "type": "view",
+                                "visuals": {"title": "Episode 1"},
+                                "actions": [{"type": "playback", "resourceId": "ep-1"}],
+                            }
+                        ]
+                    }
+                }
+            }
+        if url.endswith("/envelope"):
+            if not isinstance(payload, list) or payload[0]["data"]["event_type"] != "add":
+                raise SystemExit("watchlist body %s" % payload)
+            if not payload[0]["type"].endswith("watchlist"):
+                raise SystemExit("watchlist type")
+            return {}
+        if "/page/" in url and "episodes" in url:
+            return {
+                "data": {
+                    "page": {
+                        "type": "episodes",
+                        "seasons": [{"id": "season-1", "visuals": {"title": "Season 1"}}],
+                    }
+                }
+            }
+        return {"data": {"page": {"items": []}}}
+
+    folder = tempfile.mkdtemp(prefix="kodidisney-stubs-")
+    client = Client(folder, transport=transport)
+    client.save_session("test-access-token", "test-refresh-token", "prof-1", "sess-1")
+    continued = client.continue_watching()
+    if [row["title"] for row in continued] != ["In Progress"]:
+        raise SystemExit("continue %s" % continued)
+    if continued[0].get("save_page") != "page-cw" or continued[0].get("save_action") != "act-cw":
+        raise SystemExit("watchlist blocks missing")
+    saved = client.watchlist_titles()
+    if [row["title"] for row in saved] != ["Saved Show"]:
+        raise SystemExit("watchlist %s" % saved)
+    hulu = client.hulu_studios()
+    if [row["title"] for row in hulu] != ["FX"]:
+        raise SystemExit("hulu %s" % hulu)
+    espn = client.espn_titles()
+    if [row["title"] for row in espn] != ["NFL Live"]:
+        raise SystemExit("espn %s" % espn)
+    brands = client.brand_rows()
+    if brands[0]["title"] != "Pixar" or brands[0].get("set_id") != "pixar-set":
+        raise SystemExit("brands %s" % brands)
+    episodes = client.browse_ref("season", "season-1")
+    if [row["title"] for row in episodes] != ["Episode 1"] or episodes[0].get("resource_id") != "ep-1":
+        raise SystemExit("season %s" % episodes)
+    series = client.browse_ref("page", "show-episodes")
+    if [row.get("season_id") for row in series] != ["season-1"]:
+        raise SystemExit("series %s" % series)
+    client.save_watchlist("page-cw", "act-cw", True)
+    if not any(url.endswith("/envelope") for url in calls):
+        raise SystemExit("watchlist was not posted")
+    print("== former stubs ==")
+    print(" continue", continued[0]["title"], "watchlist", saved[0]["title"], "hulu", hulu[0]["title"])
 
 
 if __name__ == "__main__":

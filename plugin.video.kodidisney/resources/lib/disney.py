@@ -20,6 +20,8 @@ CLIENT_KEY = "ZGlzbmV5JmFuZHJvaWQmMS4wLjA.bkeb0m230uUhv8qrAXuNu39tbE_mD5EEhM_NAc
 DEVICE_GRAPH = "https://disney.api.edge.bamgrid.com/graph/v1/device/graphql"
 ACCOUNT_GRAPH = "https://disney.api.edge.bamgrid.com/v1/public/graphql"
 EXPLORE = "https://disney.api.edge.bamgrid.com/explore/v1.10"
+# Published Brands set browsed by Smooth-Dis menus().
+BRAND_SET = "552e2219-3eba-4bbd-94df-e99fca24553a"
 LICENSE_URL = "https://disney.playback.edge.bamgrid.com/widevine/v1/obtain-license"
 # Published Android TV client contract. Explore answers HTTP 400 invalid-request
 # when X-Application-Version is this add-on's own version. Smooth-Dis uses this
@@ -53,7 +55,7 @@ PROFILES = (
     "query AppProfiles { me { account { id activeProfile { id } profiles { id name "
     "attributes { avatar { id } languagePreferences { appLanguage } kidsModeEnabled "
     "parentalControls { isPinProtected } } } } activeSession { location { countryCode } "
-    "preferredMaturityRating { impliedMaturityRating } } } }"
+    "preferredMaturityRating { impliedMaturityRating } sessionId } } }"
 )
 SWITCH = (
     "mutation switchProfile($input: SwitchProfileInput!) { "
@@ -240,13 +242,17 @@ class Client(object):
             return None
         return data
 
-    def save_session(self, access, refresh, profile_id=None):
+    def save_session(self, access, refresh, profile_id=None, session_id=None):
+        current = self.load_session() or {}
         if profile_id is None:
-            current = self.load_session() or {}
             profile_id = current.get("profileId") or ""
+        if session_id is None:
+            session_id = current.get("sessionId") or ""
         body = {"accessToken": access, "refreshToken": refresh}
         if profile_id:
             body["profileId"] = profile_id
+        if session_id:
+            body["sessionId"] = session_id
         self.profile.mkdir(parents=True, exist_ok=True)
         path = self._session_path()
         path.write_text(json.dumps(body), encoding="utf-8")
@@ -474,6 +480,10 @@ class Client(object):
             self._avatar_maturity = maturity
         else:
             self._avatar_maturity = ""
+        session_id = session.get("sessionId") or ""
+        current = self.load_session()
+        if session_id and current:
+            self.save_session(current["accessToken"], current["refreshToken"], current.get("profileId") or "", session_id)
         profiles = []
         for row in rows:
             attrs = row.get("attributes") if isinstance(row.get("attributes"), dict) else {}
@@ -610,6 +620,157 @@ class Client(object):
         found = titles(body)
         return found or rails(body)
 
+    def browse_ref(self, kind, ref_id):
+        """Open a page, set, season, or deeplink the way DisneyAuth.browse does."""
+        self.ensure_profile()
+        kind = kind or ""
+        ref_id = ref_id or ""
+        if kind == "deeplink":
+            link = self._authed(
+                EXPLORE + "/deeplink?refId=%s&refIdType=deeplinkId&action=browse" % urllib.parse.quote(ref_id)
+            )
+            page_id = _browse_page((link.get("data") or {}).get("deeplink") or {})
+            if not page_id:
+                _fail("catalog_deeplink", api_message="Disney+ did not return a page for that link.")
+            kind, ref_id = "page", page_id
+        if kind == "page":
+            data = self._authed(_page_url(ref_id))
+            body = (data.get("data") or {}).get("page") or {}
+        elif kind == "set":
+            data = self._authed(EXPLORE + "/set/%s?limit=40&offset=0" % urllib.parse.quote(ref_id, safe=""))
+            body = (data.get("data") or {}).get("set") or {}
+        elif kind == "season":
+            data = self._authed(EXPLORE + "/season/%s?limit=40&offset=0" % urllib.parse.quote(ref_id, safe=""))
+            body = (data.get("data") or {}).get("season") or (data.get("data") or {})
+        else:
+            _fail("catalog_browse", api_message="That catalog link is not a Disney page.")
+        seasons = _season_rows(body)
+        if seasons:
+            return seasons
+        found = titles(body)
+        if found:
+            return found
+        return rails(body)
+
+    def continue_watching(self):
+        """The Continue Watching set returned on the home page, then that set's titles."""
+        matches = [row for row in self.home_rails() if (row.get("title") or "").strip().lower() == "continue watching"]
+        if not matches:
+            return []
+        return self.browse_ref("set", matches[0]["set_id"])
+
+    def watchlist_titles(self):
+        rows = self.browse_ref("deeplink", "watchlist")
+        if len(rows) == 1 and rows[0].get("set_id"):
+            return self.browse_ref("set", rows[0]["set_id"])
+        return rows
+
+    def brand_rows(self):
+        """The published Brands set Smooth-Dis menus() browses, with each brand's own action."""
+        rows = self.browse_ref("set", BRAND_SET)
+        names = ("Disney", "Pixar", "Marvel", "Star Wars", "National Geographic", "The Simpsons")
+        chosen = []
+        for name in names:
+            for row in rows:
+                label = (row.get("title") or "").strip().lower()
+                if label == name.lower() or (name == "Disney" and label == "disney+"):
+                    picked = dict(row)
+                    picked["title"] = name
+                    chosen.append(picked)
+                    break
+        for row in rows:
+            if not (row.get("set_id") or row.get("page_id") or row.get("deeplink_id")):
+                continue
+            if any(row.get("set_id") and row.get("set_id") == item.get("set_id") for item in chosen):
+                continue
+            if any(row.get("page_id") and row.get("page_id") == item.get("page_id") for item in chosen):
+                continue
+            chosen.append(row)
+        if not chosen:
+            _fail("catalog_menus", api_message="Disney+ did not return brand collections.")
+        return chosen
+
+    def hulu_studios(self):
+        target = self._named_target("Hulu")
+        rows = self.browse_ref(target["kind"], target["ref"])
+        studios = []
+        for row in rows:
+            label = (row.get("title") or "").lower().replace("&", "and")
+            label = " ".join(label.split())
+            if label == "studios and networks" and row.get("set_id"):
+                studios.append(row)
+        if len(studios) != 1:
+            if rows and not studios:
+                return rows
+            _fail(
+                "catalog_hulu_studios",
+                api_message="Hulu did not return its studios collection." if not studios else "Hulu returned more than one studios collection.",
+            )
+        return self.browse_ref("set", studios[0]["set_id"])
+
+    def espn_titles(self):
+        target = self._named_target("ESPN")
+        return self.browse_ref(target["kind"], target["ref"])
+
+    def _named_target(self, label):
+        for row in self._navigation_rows():
+            if (row.get("title") or "").lower() == label.lower() and (row.get("kind") and row.get("ref")):
+                return row
+        for row in self.brand_rows():
+            if (row.get("title") or "").lower() == label.lower():
+                kind, ref = _row_target(row)
+                if kind and ref:
+                    return {"title": row["title"], "kind": kind, "ref": ref}
+        if label == "Watchlist":
+            return {"title": label, "kind": "deeplink", "ref": "watchlist"}
+        _fail("catalog_navigation", api_message="%s is not available for this profile." % label)
+
+    def _navigation_rows(self):
+        self.ensure_profile()
+        data = self._authed(EXPLORE + "/globalNav")
+        found = []
+        _scan_nav(data, found, 0)
+        return found
+
+    def save_watchlist(self, page_info, action_info, add=True):
+        """POST the same watchlist envelope Smooth-Dis sends. No local fake list."""
+        self.ensure_profile()
+        session = self.load_session() or {}
+        if not session.get("sessionId"):
+            self.profiles()
+            session = self.load_session() or {}
+        session_id = session.get("sessionId") or ""
+        profile_id = session.get("profileId") or ""
+        if not session_id or not profile_id or page_info is None or action_info is None:
+            _fail("watchlist_update", api_message="Disney did not return the watchlist action.")
+        moment = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+        event = {
+            "data": {
+                "action_info_block": action_info,
+                "page_info_block": page_info,
+                "event_type": "add" if add else "remove",
+                "event_occurred_timestamp": moment,
+            },
+            "datacontenttype": "application/json;charset=utf-8",
+            "subject": "sessionId=%s,profileId=%s" % (session_id, profile_id),
+            "source": "urn:dss:source:sdk:android:google:tv",
+            "type": "urn:dss:event:cs:user-content-actions:preference:v1:watchlist",
+            "schemaurl": "https://github.bamtech.co/schema-registry/schema-registry-client-signals/blob/series/0.X.X/smithy/dss/cs/event/user-content-actions/preference/v1/watchlist.smithy",
+            "id": str(uuid.uuid4()),
+            "time": moment,
+        }
+        headers = {
+            "Authorization": "Bearer " + self.access_token(),
+            "Content-Type": "application/json",
+            "User-Agent": USER_AGENT,
+        }
+        try:
+            return self.transport("https://disney.api.edge.bamgrid.com/envelope", [event], headers)
+        except DisneyError:
+            raise
+        except Exception as error:
+            _fail("watchlist_update", api_message=redact_text(str(error))[:180])
+
     def playback(self, resource_id):
         self.ensure_profile()
         scenario = "ctr-high" if self.quality == "high" else "ctr-regular"
@@ -666,6 +827,130 @@ def _token_fresh(token):
 
 def _page_url(page_id):
     return EXPLORE + "/page/%s?disableSmartFocus=true&limit=20&enhancedContainersLimit=20" % urllib.parse.quote(page_id, safe="")
+
+
+def _row_target(row):
+    for kind, key in (("set", "set_id"), ("season", "season_id"), ("page", "page_id"), ("deeplink", "deeplink_id")):
+        if row.get(key):
+            return kind, row[key]
+    return "", ""
+
+
+_NAV_NAMES = {
+    "for you": "For You",
+    "home": "For You",
+    "hulu": "Hulu",
+    "espn": "ESPN",
+    "watchlist": "Watchlist",
+    "continue watching": "Continue Watching",
+    "disney+": "Disney+",
+}
+
+
+def _nav_label(node, depth=0):
+    if depth > 2 or not isinstance(node, dict):
+        return ""
+    for key in ("title", "label", "text", "name", "displayText"):
+        value = node.get(key)
+        if isinstance(value, str):
+            mapped = _NAV_NAMES.get(value.strip().lower())
+            if mapped:
+                return mapped
+        elif isinstance(value, dict):
+            found = _nav_label(value, depth + 1)
+            if found:
+                return found
+    visuals = node.get("visuals")
+    if isinstance(visuals, dict) and depth < 2:
+        return _nav_label(visuals, depth + 1)
+    return ""
+
+
+def _nav_target(node, depth=0):
+    if depth > 4 or not isinstance(node, dict):
+        return None
+    actions = node.get("actions")
+    if isinstance(actions, list):
+        for action in actions:
+            if not isinstance(action, dict):
+                continue
+            if action.get("type") == "browse" and action.get("pageId"):
+                return "page", action["pageId"]
+            if action.get("deeplinkId"):
+                return "deeplink", action["deeplinkId"]
+    if isinstance(node.get("deeplinkId"), str) and node.get("deeplinkId"):
+        return "deeplink", node["deeplinkId"]
+    if node.get("pageId") and node.get("type") in ("browse", "navigate"):
+        return "page", node["pageId"]
+    for value in node.values():
+        if isinstance(value, dict):
+            found = _nav_target(value, depth + 1)
+            if found:
+                return found
+        elif isinstance(value, list):
+            for child in value[:40]:
+                if isinstance(child, dict):
+                    found = _nav_target(child, depth + 1)
+                    if found:
+                        return found
+    return None
+
+
+def _scan_nav(node, found, depth):
+    if depth > 8:
+        return
+    if isinstance(node, dict):
+        label = _nav_label(node)
+        target = _nav_target(node)
+        if label and target and all(item.get("title") != label for item in found):
+            found.append({"title": label, "kind": target[0], "ref": target[1]})
+        for value in node.values():
+            _scan_nav(value, found, depth + 1)
+    elif isinstance(node, list):
+        for child in node:
+            _scan_nav(child, found, depth + 1)
+
+
+def _season_rows(node):
+    found = []
+
+    def walk(current, depth):
+        if depth > 6 or not isinstance(current, dict) or len(found) >= 40:
+            return
+        if current.get("type") == "episodes":
+            for season in current.get("seasons") or []:
+                if not isinstance(season, dict) or not season.get("id"):
+                    continue
+                visuals = season.get("visuals") if isinstance(season.get("visuals"), dict) else {}
+                found.append(
+                    {
+                        "title": _text(visuals, "title", "name") or "Season",
+                        "season_id": season["id"],
+                        "art": _artwork(season),
+                        "poster": _poster(season),
+                    }
+                )
+            return
+        for key in ("containers", "items"):
+            children = current.get(key)
+            if isinstance(children, list):
+                for child in children:
+                    walk(child, depth + 1)
+
+    walk(node, 0)
+    return found
+
+
+def _save_blocks(node):
+    if not isinstance(node, dict) or node.get("infoBlock") is None:
+        return None, None
+    actions = node.get("actions")
+    if not isinstance(actions, list):
+        return None, None
+    for action in actions:
+        if isinstance(action, dict) and action.get("type") == "modifySaves" and action.get("infoBlock") is not None:
+            return node.get("infoBlock"), action.get("infoBlock")
+    return None, None
 
 
 def _browse_page(node):
@@ -991,6 +1276,8 @@ def _walk(node, found, want, depth):
                     "service": _service(node),
                     "trailer_id": _trailer(node),
                     "watchlist": _watchlist(node),
+                    "save_page": _save_blocks(node)[0],
+                    "save_action": _save_blocks(node)[1],
                     "progress": _progress(node),
                     "resource_id": resource,
                     "page_id": page_id,
