@@ -1203,6 +1203,124 @@ def _text_value(value):
     return ""
 
 
+def _exclusion(value):
+    key = "".join(ch for ch in str(value or "").lower() if ch.isalnum())
+    if key in ("short", "shorts", "shortfilm", "shortfilms", "shortform"):
+        return "short"
+    if key in ("trailer", "trailers"):
+        return "trailer"
+    return ""
+
+
+def _media_kind(node):
+    """Disney's own type fields. Runtime never hides a title."""
+    visuals = node.get("visuals") if isinstance(node.get("visuals"), dict) else {}
+    meta = visuals.get("metastringParts") if isinstance(visuals.get("metastringParts"), dict) else {}
+    for obj in (node, visuals):
+        if not isinstance(obj, dict):
+            continue
+        for field in ("type", "contentType", "programType", "entityType", "mediaType"):
+            marked = _exclusion(obj.get(field))
+            if marked:
+                return marked
+    genres = meta.get("genres") if isinstance(meta.get("genres"), dict) else {}
+    for value in genres.get("values") or []:
+        marked = _exclusion(value if isinstance(value, str) else "")
+        if marked:
+            return marked
+    badges = visuals.get("badges") if isinstance(visuals.get("badges"), dict) else {}
+    for slot in ("slot1", "slot2", "slot3"):
+        badge = badges.get(slot) if isinstance(badges.get(slot), dict) else {}
+        for field in ("brief", "full", "displayTextTts"):
+            marked = _exclusion(badge.get(field))
+            if marked:
+                return marked
+    if visuals.get("episodeTitle"):
+        return "episode"
+    if "runtime" in meta:
+        return "movie"
+    if meta:
+        return "series"
+    return "title"
+
+
+def _logo(node):
+    visuals = node.get("visuals") if isinstance(node.get("visuals"), dict) else {}
+    artwork = visuals.get("artwork") if isinstance(visuals.get("artwork"), dict) else {}
+    for key in ("title_treatment", "logo", "watermark"):
+        found = _first_https(artwork.get(key))
+        if found:
+            return found
+    return ""
+
+
+def keep_row(row, fmt="all"):
+    """All / TV / Movies. Shorts and trailers are hidden. A short movie is kept."""
+    kind = (row or {}).get("media_kind") or "title"
+    if kind in ("short", "trailer"):
+        return False
+    if fmt == "tv":
+        return kind in ("series", "episode")
+    if fmt == "movies":
+        return kind == "movie"
+    return True
+
+
+def _runtime_ms(node):
+    meta = ((node.get("visuals") or {}).get("metastringParts") or {})
+    runtime = (meta.get("runtime") or {}) if isinstance(meta, dict) else {}
+    value = runtime.get("runtimeMs") if isinstance(runtime, dict) else None
+    if isinstance(value, (int, float)) and value > 0:
+        return int(value)
+    return 0
+
+
+def left_label(progress, duration_ms=0):
+    """Continue Watching's remaining clock. Unknown progress stays blank."""
+    if progress is None or progress == "":
+        return ""
+    try:
+        percent = float(progress)
+    except (TypeError, ValueError):
+        return ""
+    if percent >= 100:
+        return "Watched"
+    duration = int(duration_ms or 0)
+    if duration <= 0:
+        return ""
+    left = max(0, duration - int(duration * percent / 100.0))
+    mark = "~" if 0 < percent < 100 else ""
+    return "%s%s left" % (mark, _clock(left))
+
+
+def watch_label(progress, duration_ms=0):
+    """Smooth-Dis 0.7.6 clocks. Percentage-only times are estimates."""
+    if progress is None or progress == "":
+        return ""
+    try:
+        percent = float(progress)
+    except (TypeError, ValueError):
+        return ""
+    if percent >= 100:
+        return "Watched"
+    if percent <= 0:
+        return "Unwatched"
+    duration = int(duration_ms or 0)
+    if duration > 0:
+        played = int(duration * percent / 100.0)
+        left = max(0, duration - played)
+        return "~%s played  ·  ~%s left" % (_clock(played), _clock(left))
+    shown = int(percent) if percent == int(percent) else percent
+    return "%s%% watched" % shown
+
+
+def _clock(milliseconds):
+    seconds = max(0, int(milliseconds)) // 1000
+    if seconds >= 3600:
+        return "%d:%02d:%02d" % (seconds // 3600, (seconds // 60) % 60, seconds % 60)
+    return "%d:%02d" % (seconds // 60, seconds % 60)
+
+
 def _title(node):
     return _text(node.get("visuals") or {}, "title", "name", "episodeTitle")
 
@@ -1474,11 +1592,13 @@ def _walk(node, found, want, depth):
     kind = node.get("type")
     title = _title(node)
     if kind == "set" and want == "set" and node.get("id") and title and not _skip(title):
+        if _exclusion(title):
+            return
         found.append({"title": title, "set_id": node["id"], "art": _artwork(node)})
         return
     if want == "title" and title and kind != "set" and not _skip(title):
         resource, page_id = _actions(node)
-        if resource or page_id:
+        if (resource or page_id) and _media_kind(node) not in ("short", "trailer"):
             found.append(
                 {
                     "title": title,
@@ -1497,6 +1617,9 @@ def _walk(node, found, want, depth):
                     "save_page": _save_blocks(node)[0],
                     "save_action": _save_blocks(node)[1],
                     "progress": _progress(node),
+                    "duration_ms": _runtime_ms(node),
+                    "media_kind": _media_kind(node),
+                    "logo": _logo(node),
                     "resource_id": resource,
                     "page_id": page_id,
                 }

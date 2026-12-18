@@ -7,7 +7,7 @@
       <visible>String.IsEqual(Window.Property(SmoothView),signin)</visible>
       <control type="image" id="20">
         <left>360</left><top>220</top><width>1200</width><height>180</height>
-        <texture>wordmark.jpg</texture><aspectratio>keep</aspectratio>
+        <texture>wordmark-trim.png</texture><aspectratio>keep</aspectratio>
       </control>
       <control type="label" id="21">
         <left>260</left><top>440</top><width>1400</width><height>80</height>
@@ -26,7 +26,7 @@
       <visible>String.IsEqual(Window.Property(SmoothView),menu)</visible>
       <control type="image" id="129">
         <left>80</left><top>46</top><width>500</width><height>118</height>
-        <texture>wordmark.jpg</texture><aspectratio>keep</aspectratio>
+        <texture>wordmark-trim.png</texture><aspectratio>keep</aspectratio>
       </control>
       <control type="button" id="128">
         <left>1590</left><top>50</top><width>210</width><height>68</height>
@@ -180,6 +180,33 @@
           </control>
         </focusedlayout>
       </control>
+      <control type="button" id="715">
+        <left>560</left><top>40</top><width>1000</width><height>1000</height>
+        <label></label><font>font12</font><textcolor>00FFFFFF</textcolor><focusedcolor>00FFFFFF</focusedcolor>
+        <onleft>700</onleft><texturefocus>blank.png</texturefocus><texturenofocus>blank.png</texturenofocus>
+      </control>
+      <control type="button" id="720">
+        <left>1606</left><top>570</top><width>260</width><height>72</height>
+        <font>font12</font><textcolor>FFF2EDE2</textcolor><focusedcolor>FFF2EDE2</focusedcolor>
+        <align>center</align><label>All</label><onup>722</onup><ondown>721</ondown><onleft>700</onleft>
+        <texturefocus>blank.png</texturefocus><texturenofocus>blank.png</texturenofocus>
+      </control>
+      <control type="button" id="721">
+        <left>1606</left><top>658</top><width>260</width><height>72</height>
+        <font>font12</font><textcolor>FFF2EDE2</textcolor><focusedcolor>FFF2EDE2</focusedcolor>
+        <align>center</align><label>TV</label><onup>720</onup><ondown>722</ondown><onleft>700</onleft>
+        <texturefocus>blank.png</texturefocus><texturenofocus>blank.png</texturenofocus>
+      </control>
+      <control type="button" id="722">
+        <left>1606</left><top>746</top><width>260</width><height>72</height>
+        <font>font12</font><textcolor>FFF2EDE2</textcolor><focusedcolor>FFF2EDE2</focusedcolor>
+        <align>center</align><label>Movies</label><onup>721</onup><ondown>720</ondown><onleft>700</onleft>
+        <texturefocus>blank.png</texturefocus><texturenofocus>blank.png</texturenofocus>
+      </control>
+      <control type="image" id="723">
+        <left>1710</left><top>634</top><width>52</width><height>4</height>
+        <texture>card.png</texture><colordiffuse>FFF16059</colordiffuse>
+      </control>
       <control type="button" id="710">
         <left>80</left><top>986</top><width>250</width><height>58</height>
         <font>font12</font><textcolor>FFF2EDE2</textcolor><focusedcolor>FFF16059</focusedcolor>
@@ -215,14 +242,14 @@
     </control>
 
     <control type="group" id="500">
-      <visible>String.IsEqual(Window.Property(SmoothView),brands)</visible>
+      <visible>String.IsEqual(Window.Property(SmoothView),brands) | String.IsEqual(Window.Property(SmoothView),studios)</visible>
       <control type="label" id="540">
         <left>80</left><top>36</top><width>700</width><height>48</height>
         <font>font37</font><textcolor>FFF2EDE2</textcolor><label>Disney+</label>
       </control>
       <control type="image" id="541">
         <left>0</left><top>0</top><width>1920</width><height>1080</height>
-        <texture>arc_line.png</texture><aspectratio>stretch</aspectratio>
+        <texture>arc-guide.png</texture><aspectratio>stretch</aspectratio>
       </control>
       <control type="image" id="501">
         <left>576</left><top>40</top><width>768</width><height>768</height>
@@ -236,44 +263,80 @@
         <left>392</left><top>704</top><width>220</width><height>80</height>
         <font>font12</font><textcolor>FFF2EDE2</textcolor><focusedcolor>FFF16059</focusedcolor>
         <align>center</align><label></label>
-        <onleft>515</onleft><onright>511</onright><ondown>530</ondown>
+        <onleft>510</onleft><onright>510</onright><ondown>530</ondown>
         <texturefocus>blank.png</texturefocus><texturenofocus>blank.png</texturenofocus>
       </control>
       <control type="button" id="511">
         <left>559</left><top>771</top><width>220</width><height>80</height>
         <font>font12</font><textcolor>FFF2EDE2</textcolor><focusedcolor>FFF16059</focusedcolor>
         <align>center</align><label></label>
-        <onleft>510</onleft><onright>512</onright><ondown>530</ondown>
+        <onleft>511</onleft><onright>511</onright><ondown>530</ondown>
         <texturefocus>blank.png</texturefocus><texturenofocus>blank.png</texturenofocus>
       </control>
       <control type="button" id="512">
         <left>725</left><top>808</top><width>220</width><height>80</height>
         <font>font12</font><textcolor>FFF2EDE2</textcolor><focusedcolor>FFF16059</focusedcolor>
         <align>center</align><label></label>
-        <onleft>511</onleft><onright>513</onright><ondown>530</ondown>
+        <onleft>512</onleft><onright>512</onright><ondown>530</ondown>
         <texturefocus>blank.png</texturefocus><texturenofocus>blank.png</texturenofocus>
       </control>
       <control type="button" id="513">
         <left>892</left><top>815</top><width>220</width><height>80</height>
         <font>font12</font><textcolor>FFF2EDE2</textcolor><focusedcolor>FFF16059</focusedcolor>
         <align>center</align><label></label>
-        <onleft>512</onleft><onright>514</onright><ondown>531</ondown>
+        <onleft>513</onleft><onright>513</onright><ondown>531</ondown>
         <texturefocus>blank.png</texturefocus><texturenofocus>blank.png</texturenofocus>
       </control>
       <control type="button" id="514">
         <left>1058</left><top>793</top><width>220</width><height>80</height>
         <font>font12</font><textcolor>FFF2EDE2</textcolor><focusedcolor>FFF16059</focusedcolor>
         <align>center</align><label></label>
-        <onleft>513</onleft><onright>515</onright><ondown>531</ondown>
+        <onleft>514</onleft><onright>514</onright><ondown>531</ondown>
         <texturefocus>blank.png</texturefocus><texturenofocus>blank.png</texturenofocus>
       </control>
       <control type="button" id="515">
         <left>1245</left><top>733</top><width>220</width><height>80</height>
         <font>font12</font><textcolor>FFF2EDE2</textcolor><focusedcolor>FFF16059</focusedcolor>
         <align>center</align><label></label>
-        <onleft>514</onleft><onright>510</onright><ondown>531</ondown>
+        <onleft>515</onleft><onright>515</onright><ondown>531</ondown>
         <texturefocus>blank.png</texturefocus><texturenofocus>blank.png</texturenofocus>
       </control>
+      <control type="image" id="550"><left>0</left><top>0</top><width>8</width><height>8</height><texture>blank.png</texture></control>
+      <control type="image" id="551"><left>0</left><top>0</top><width>8</width><height>8</height><texture>blank.png</texture></control>
+      <control type="image" id="552"><left>0</left><top>0</top><width>8</width><height>8</height><texture>blank.png</texture></control>
+      <control type="image" id="553"><left>0</left><top>0</top><width>8</width><height>8</height><texture>blank.png</texture></control>
+      <control type="image" id="554"><left>0</left><top>0</top><width>8</width><height>8</height><texture>blank.png</texture></control>
+      <control type="image" id="555"><left>0</left><top>0</top><width>8</width><height>8</height><texture>blank.png</texture></control>
+      <control type="button" id="560">
+        <left>400</left><top>760</top><width>160</width><height>70</height>
+        <label></label><font>font12</font><onleft>560</onleft><onright>560</onright><ondown>530</ondown>
+        <texturefocus>blank.png</texturefocus><texturenofocus>blank.png</texturenofocus>
+      </control>
+      <control type="button" id="561">
+        <left>620</left><top>800</top><width>160</width><height>70</height>
+        <label></label><font>font12</font><onleft>561</onleft><onright>561</onright><ondown>530</ondown>
+        <texturefocus>blank.png</texturefocus><texturenofocus>blank.png</texturenofocus>
+      </control>
+      <control type="button" id="562">
+        <left>840</left><top>820</top><width>160</width><height>70</height>
+        <label></label><font>font12</font><onleft>562</onleft><onright>562</onright><ondown>530</ondown>
+        <texturefocus>blank.png</texturefocus><texturenofocus>blank.png</texturenofocus>
+      </control>
+      <control type="button" id="563">
+        <left>1060</left><top>800</top><width>160</width><height>70</height>
+        <label></label><font>font12</font><onleft>563</onleft><onright>563</onright><ondown>531</ondown>
+        <texturefocus>blank.png</texturefocus><texturenofocus>blank.png</texturenofocus>
+      </control>
+      <control type="button" id="564">
+        <left>1280</left><top>760</top><width>160</width><height>70</height>
+        <label></label><font>font12</font><onleft>564</onleft><onright>564</onright><ondown>531</ondown>
+        <texturefocus>blank.png</texturefocus><texturenofocus>blank.png</texturenofocus>
+      </control>
+      <control type="image" id="570"><left>0</left><top>0</top><width>8</width><height>8</height><texture>blank.png</texture></control>
+      <control type="image" id="571"><left>0</left><top>0</top><width>8</width><height>8</height><texture>blank.png</texture></control>
+      <control type="image" id="572"><left>0</left><top>0</top><width>8</width><height>8</height><texture>blank.png</texture></control>
+      <control type="image" id="573"><left>0</left><top>0</top><width>8</width><height>8</height><texture>blank.png</texture></control>
+      <control type="image" id="574"><left>0</left><top>0</top><width>8</width><height>8</height><texture>blank.png</texture></control>
       <control type="button" id="530">
         <left>774</left><top>960</top><width>166</width><height>58</height>
         <font>font12</font><textcolor>FFF2EDE2</textcolor><focusedcolor>FFF16059</focusedcolor>
@@ -298,7 +361,7 @@
       </control>
       <control type="image">
         <left>0</left><top>0</top><width>1920</width><height>1080</height>
-        <texture>arc_line.png</texture><aspectratio>stretch</aspectratio>
+        <texture>arc-guide.png</texture><aspectratio>stretch</aspectratio>
       </control>
       <control type="image" id="601">
         <left>576</left><top>40</top><width>768</width><height>768</height>
@@ -312,44 +375,54 @@
         <left>392</left><top>704</top><width>220</width><height>80</height>
         <font>font12</font><textcolor>FFF2EDE2</textcolor><focusedcolor>FFF16059</focusedcolor>
         <align>center</align><label></label>
-        <onleft>610</onleft><onright>611</onright><ondown>630</ondown>
+        <onleft>610</onleft><onright>610</onright><ondown>630</ondown>
         <texturefocus>blank.png</texturefocus><texturenofocus>blank.png</texturenofocus>
       </control>
       <control type="button" id="611">
         <left>559</left><top>771</top><width>220</width><height>80</height>
         <font>font12</font><textcolor>FFF2EDE2</textcolor><focusedcolor>FFF16059</focusedcolor>
         <align>center</align><label></label>
-        <onleft>610</onleft><onright>612</onright><ondown>630</ondown>
+        <onleft>611</onleft><onright>611</onright><ondown>630</ondown>
         <texturefocus>blank.png</texturefocus><texturenofocus>blank.png</texturenofocus>
       </control>
       <control type="button" id="612">
         <left>725</left><top>808</top><width>220</width><height>80</height>
         <font>font12</font><textcolor>FFF2EDE2</textcolor><focusedcolor>FFF16059</focusedcolor>
         <align>center</align><label></label>
-        <onleft>611</onleft><onright>613</onright><ondown>630</ondown>
+        <onleft>612</onleft><onright>612</onright><ondown>630</ondown>
         <texturefocus>blank.png</texturefocus><texturenofocus>blank.png</texturenofocus>
       </control>
       <control type="button" id="613">
         <left>892</left><top>815</top><width>220</width><height>80</height>
         <font>font12</font><textcolor>FFF2EDE2</textcolor><focusedcolor>FFF16059</focusedcolor>
         <align>center</align><label></label>
-        <onleft>612</onleft><onright>614</onright><ondown>630</ondown>
+        <onleft>613</onleft><onright>613</onright><ondown>630</ondown>
         <texturefocus>blank.png</texturefocus><texturenofocus>blank.png</texturenofocus>
       </control>
       <control type="button" id="614">
         <left>1058</left><top>793</top><width>220</width><height>80</height>
         <font>font12</font><textcolor>FFF2EDE2</textcolor><focusedcolor>FFF16059</focusedcolor>
         <align>center</align><label></label>
-        <onleft>613</onleft><onright>615</onright><ondown>630</ondown>
+        <onleft>614</onleft><onright>614</onright><ondown>630</ondown>
         <texturefocus>blank.png</texturefocus><texturenofocus>blank.png</texturenofocus>
       </control>
       <control type="button" id="615">
         <left>1245</left><top>733</top><width>220</width><height>80</height>
         <font>font12</font><textcolor>FFF2EDE2</textcolor><focusedcolor>FFF16059</focusedcolor>
         <align>center</align><label></label>
-        <onleft>614</onleft><onright>615</onright><ondown>630</ondown>
+        <onleft>615</onleft><onright>615</onright><ondown>630</ondown>
         <texturefocus>blank.png</texturefocus><texturenofocus>blank.png</texturenofocus>
       </control>
+      <control type="image" id="619">
+        <left>940</left><top>940</top><width>72</width><height>4</height>
+        <texture>card.png</texture><colordiffuse>FFF16059</colordiffuse>
+      </control>
+      <control type="image" id="620"><left>0</left><top>0</top><width>8</width><height>8</height><texture>blank.png</texture></control>
+      <control type="image" id="621"><left>0</left><top>0</top><width>8</width><height>8</height><texture>blank.png</texture></control>
+      <control type="image" id="622"><left>0</left><top>0</top><width>8</width><height>8</height><texture>blank.png</texture></control>
+      <control type="image" id="623"><left>0</left><top>0</top><width>8</width><height>8</height><texture>blank.png</texture></control>
+      <control type="image" id="624"><left>0</left><top>0</top><width>8</width><height>8</height><texture>blank.png</texture></control>
+      <control type="image" id="625"><left>0</left><top>0</top><width>8</width><height>8</height><texture>blank.png</texture></control>
       <control type="button" id="630">
         <left>160</left><top>946</top><width>170</width><height>60</height>
         <font>font12</font><textcolor>FFF2EDE2</textcolor><focusedcolor>FFF16059</focusedcolor>
@@ -407,7 +480,7 @@
       </control>
       <control type="label" id="321">
         <left>960</left><top>786</top><width>876</width><height>36</height>
-        <font>font12</font><textcolor>FFA6A6A1</textcolor><label></label><visible>false</visible>
+        <font>font12</font><textcolor>FFA6A6A1</textcolor><label></label>
       </control>
       <control type="button" id="306">
         <left>960</left><top>862</top><width>226</width><height>78</height>

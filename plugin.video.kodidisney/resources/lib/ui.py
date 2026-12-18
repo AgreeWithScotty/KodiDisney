@@ -3,13 +3,15 @@
 
 import os
 import threading
+import time
 import traceback
 
 import xbmc
 import xbmcaddon
 import xbmcgui
 
-from resources.lib.disney import DisneyError
+from resources.lib.arc import guide_slots, place, render_label, render_logo, render_mark_circle, studio_window
+from resources.lib.disney import DisneyError, keep_row, left_label, watch_label
 from resources.lib.pillowcompat import composite, lanczos, text_bbox, text_width
 from resources.lib.plugin import _sign_in as sign_in
 from resources.lib.plugin import play_now
@@ -29,7 +31,9 @@ MENU_ART = (140, 141, 142, 143, 144)
 GENRES = (311, 312, 313, 314)
 SEARCH_BUTTONS = (410, 411, 412, 413, 414, 415)
 BRANDS = (510, 511, 512, 513, 514, 515)
+BRAND_IMAGES = (550, 551, 552, 553, 554, 555)
 GENRE_BUTTONS = (610, 611, 612, 613, 614, 615)
+GENRE_IMAGES = (620, 621, 622, 623, 624, 625)
 VIEWS = {
     "signin": 100,
     "menu": 110,
@@ -43,6 +47,7 @@ VIEWS = {
     "settings": 1000,
     "profiles": 1100,
     "continue": 200,
+    "studios": 500,
 }
 FOCUS = {
     "signin": 102,
@@ -57,7 +62,25 @@ FOCUS = {
     "settings": 1011,
     "profiles": 1110,
     "continue": 700,
+    "studios": 560,
 }
+
+
+def exit_decision(armed, armed_at, now):
+    """First Back on the menu prompts. A second Back within 3 seconds closes."""
+    if armed and now - armed_at < 3:
+        return "close"
+    return "prompt"
+
+
+def clamped_index(size, saved):
+    if size <= 0:
+        return 0
+    try:
+        saved = int(saved)
+    except (TypeError, ValueError):
+        saved = 0
+    return max(0, min(saved, size - 1))
 
 
 def _modal_busy():
@@ -126,8 +149,15 @@ class SmoothWindow(xbmcgui.WindowXML):
         self.opened = False
         self.finished = False
         self.brand_rows = []
+        self.brand_index = 0
+        self.studio_rows = []
+        self.studio_index = 0
+        self.master_rows = []
+        self.format = "all"
         self.genre_rows = []
+        self.genre_index = 0
         self.genre_start = 0
+        self.curve_map = {}
         self.season_rows = []
         self.episode_rows = []
         self.profile_rows = []
@@ -171,7 +201,8 @@ class SmoothWindow(xbmcgui.WindowXML):
         self.exit_armed = False
         if control_id == 102:
             if sign_in(self.client):
-                self._show("menu")
+                self.history = []
+                self._show("menu", remember=False)
             return
         if control_id == 111:
             self._open_home()
@@ -197,12 +228,16 @@ class SmoothWindow(xbmcgui.WindowXML):
             self._open_genres()
         elif control_id == 531 or control_id == 630:
             self._open_home()
-        elif control_id in BRANDS:
-            self._activate(self._arc_item(BRANDS, self.brand_rows, control_id))
-        elif control_id in GENRE_BUTTONS:
-            self._activate(self._arc_item(GENRE_BUTTONS, self._genre_window(), control_id))
+        elif control_id in BRANDS or control_id in GENRE_BUTTONS:
+            self._activate_curve(control_id)
         elif control_id == 713:
+            self._resume_focused()
+        elif control_id == 715:
             self._activate_focused_row()
+        elif control_id in (720, 721, 722):
+            self._set_format({720: "all", 721: "tv", 722: "movies"}[control_id])
+        elif control_id in (560, 561, 562, 563, 564):
+            self._activate_studio(control_id)
         elif control_id == 820:
             self._activate_listed(self.season_rows, 820)
         elif control_id == 910:
@@ -241,14 +276,9 @@ class SmoothWindow(xbmcgui.WindowXML):
                 self._handle_click(self.getFocusId())
             return
         self._click_from_button = None
-        if self.view == "genres" and action_id == 1 and self.getFocusId() == 610 and self.genre_start > 0:
-            self.genre_start -= 1
-            self._paint_genres()
-        elif self.view == "genres" and action_id == 2 and self.getFocusId() == 615 and self.genre_start + 6 < len(self.genre_rows):
-            self.genre_start += 1
-            self._paint_genres()
-        elif self.view in ("brands", "genres") and action_id in (1, 2):
-            self._sync_arc_focus()
+        if self.view in ("studios", "brands", "genres") and action_id in (1, 2):
+            self._nudge_arc(-1 if action_id == 1 else 1)
+            return
         if action_id in (9, 10, 92):
             self._back()
             return
@@ -260,7 +290,8 @@ class SmoothWindow(xbmcgui.WindowXML):
             focus = self.getFocusId()
             if focus in dict(MENU):
                 self._move_mark(119, focus)
-        self.exit_armed = False
+        if action_id not in (9, 10, 92):
+            self.exit_armed = False
 
     def _guard(self, fn):
         """Kodi drops exceptions raised from onClick and onAction."""
@@ -282,16 +313,107 @@ class SmoothWindow(xbmcgui.WindowXML):
 
     def _back(self):
         if self.history:
-            self._show(self.history.pop(), remember=False)
+            self.exit_armed = False
+            place = self.history.pop()
+            if isinstance(place, str):
+                place = {"view": place}
+            self._restore(place)
             return
         if self.view not in ("menu", "signin"):
+            self.exit_armed = False
             self._show("menu" if self.client and self.client.load_session() else "signin", remember=False)
             return
-        self.close()
+        now = time.time()
+        if exit_decision(self.exit_armed, getattr(self, "exit_at", 0), now) == "close":
+            self.close()
+            return
+        self.exit_armed = True
+        self.exit_at = now
+        self._note("Hit Back again to exit")
+
+    def _selected_index(self):
+        control = {"home": 700, "search": 700, "continue": 700, "seasons": 820, "episodes": 910}.get(self.view)
+        if not control:
+            return 0
+        try:
+            return self.getControl(control).getSelectedPosition()
+        except RuntimeError:
+            return 0
+
+    def _capture_place(self):
+        return {
+            "view": self.view,
+            "index": self._selected_index(),
+            "format": self.format,
+            "studio_index": self.studio_index,
+            "brand_index": self.brand_index,
+            "genre_index": self.genre_index,
+            "results": list(self.results),
+            "master": list(self.master_rows),
+            "page_next": self.page_next,
+            "title": self.screen_title,
+            "season_rows": list(self.season_rows),
+            "episode_rows": list(self.episode_rows),
+            "season_item": getattr(self, "season_item", None),
+        }
+
+    def _remember(self):
+        if self.view:
+            self.history.append(self._capture_place())
+
+    def _restore(self, place):
+        self.results = list(place.get("results") or [])
+        self.master_rows = list(place.get("master") or self.results)
+        self.page_next = place.get("page_next")
+        self.format = place.get("format") or "all"
+        self.screen_title = place.get("title") or self.screen_title
+        self.studio_index = place.get("studio_index") or 0
+        self.brand_index = place.get("brand_index") or 0
+        self.genre_index = place.get("genre_index") or 0
+        self.season_rows = list(place.get("season_rows") or [])
+        self.episode_rows = list(place.get("episode_rows") or [])
+        self.season_item = place.get("season_item")
+        view = place.get("view") or "menu"
+        self._show(view, remember=False)
+        if view in ("home", "search", "continue"):
+            self._fill_rail(self.results)
+            self._mark_format()
+            try:
+                self.getControl(712).setLabel(self.screen_title)
+            except RuntimeError:
+                pass
+            if self.results:
+                index = clamped_index(len(self.results), place.get("index"))
+                try:
+                    self.getControl(700).selectItem(index)
+                except RuntimeError:
+                    pass
+                self._apply_hero(self.results[index])
+        elif view == "seasons" and self.season_rows:
+            self._fill_named_list(820, self.season_rows)
+            self._select_list(820, place.get("index"))
+        elif view == "episodes" and self.episode_rows:
+            self._fill_episode_list(self.episode_rows)
+            self._select_list(910, place.get("index"))
+        elif view == "studios":
+            self._paint_studios()
+        elif view == "brands":
+            self._paint_brands()
+        elif view == "genres":
+            self._paint_genres()
+
+    def _select_list(self, control_id, index):
+        try:
+            listing = self.getControl(control_id)
+            if listing.size() <= 0:
+                return
+            listing.selectItem(clamped_index(listing.size(), index))
+        except RuntimeError:
+            pass
 
     def _show(self, name, remember=True):
         if remember and self.view and self.view != name:
-            self.history.append(self.view)
+            self._remember()
         self.view = name
         self.setProperty("SmoothView", name)
         try:
@@ -325,20 +447,22 @@ class SmoothWindow(xbmcgui.WindowXML):
             self._paint(title, 353, 303, 876, 158, 106)
         except Exception:
             xbmc.log(traceback.format_exc(), getattr(xbmc, "LOGWARNING", 2))
-        self._hide(253)
-        self._hide(203)
-        self._hide(204)
         home_meta = "  ·  ".join(part.strip() for part in meta.split("·") if part.strip())
         parts = [part.strip() for part in home_meta.split("  ·  ") if part.strip()]
         self.getControl(204).setLabel("  ·  ".join(parts[:3]))
         self.getControl(305).setLabel(item.get("detail_meta") or home_meta)
-        # Width is applied in _layout before this text is wrapped again.
+        clock = watch_label(item.get("progress"), item.get("duration_ms") or 0)
         try:
-            self.getControl(321).setLabel("")
-            self.getControl(321).setVisible(False)
+            self.getControl(321).setLabel(clock)
+            self.getControl(321).setVisible(bool(clock))
         except RuntimeError:
             pass
-        self.getControl(206).setLabel("")
+        self.getControl(206).setLabel(clock)
+        self.getControl(206).setVisible(bool(clock))
+        try:
+            self.getControl(714).setLabel(left_label(item.get("progress"), item.get("duration_ms") or 0))
+        except RuntimeError:
+            pass
         badge = (item.get("badge") or "").upper()
         self.getControl(310).setLabel(badge)
         self.getControl(310).setVisible(bool(badge))
@@ -357,14 +481,22 @@ class SmoothWindow(xbmcgui.WindowXML):
         self.getControl(308).setLabel("Trailer")
         self.getControl(318).setLabel("Watchlist")
         source = art or item.get("art") or ""
-        plain = _circle(source)
-        meta3 = "  ·  ".join(parts[:3])
-        orb = _circle(source, title=title, meta=meta3)
+        plain = _circle(source) or source
+        orb = _circle(source, scrim=True) or plain
         if plain:
-            for control_id in (130, 301, 501):
-                self.getControl(control_id).setImage(plain, False)
+            self.getControl(301).setImage(plain, False)
         if orb:
             self.getControl(201).setImage(orb, False)
+        logo = item.get("logo") or ""
+        if logo:
+            self.getControl(253).setImage(logo, False)
+            self.getControl(253).setVisible(True)
+            self._hide(203)
+        else:
+            self._hide(253)
+            self.getControl(203).setLabel(title)
+            self.getControl(203).setVisible(bool(title))
+        self.getControl(204).setVisible(bool(self.getControl(204).getLabel()))
 
     def _fill_menu(self, items):
         for index, control_id in enumerate(MENU_ART):
@@ -425,7 +557,8 @@ class SmoothWindow(xbmcgui.WindowXML):
             if label == "Watchlist":
                 rows = self.client.watchlist_titles()
             elif label == "Hulu":
-                rows = self.client.hulu_studios()
+                self._open_studios(self.client.hulu_studios())
+                return
             elif label == "ESPN":
                 rows = self.client.espn_titles()
             else:
@@ -437,35 +570,38 @@ class SmoothWindow(xbmcgui.WindowXML):
 
     def _open_brands(self):
         try:
-            self.brand_rows = list(self.client.brand_rows())
+            rows = list(self.client.brand_rows())
         except DisneyError as error:
             _surface(error, self)
             return
-        for index, control_id in enumerate(BRANDS):
-            button = self.getControl(control_id)
-            if index < len(self.brand_rows):
-                button.setLabel(self.brand_rows[index].get("title") or "")
-                button.setVisible(True)
-            else:
-                button.setLabel("")
-                button.setVisible(False)
-        self._show("brands")
-        if self.brand_rows:
-            self._apply_arc_hero(self.brand_rows[0], 501)
-            self._mark_under(510)
+        self._remember()
+        self.brand_rows = rows
+        self.brand_index = 0
+        try:
+            self.getControl(540).setLabel("Disney+")
+        except RuntimeError:
+            pass
+        self._show("brands", remember=False)
+        self._paint_brands()
 
     def _open_genres(self):
         try:
-            self.genre_rows = list(self.client.genre_rows())
+            rows = list(self.client.genre_rows())
         except DisneyError as error:
             _surface(error, self)
             return
-        self.genre_start = 0
+        self._remember()
+        self.genre_rows = rows
+        self.genre_index = 0
+        self._show("genres", remember=False)
         self._paint_genres()
-        self._show("genres")
 
     def _open_rows(self, rows, nxt=None, title="For You", view="home"):
+        self._remember()
         rows = [row for row in rows or [] if row.get("title")]
+        self.master_rows = list(rows)
+        self.format = "all"
+        rows = [row for row in rows if keep_row(row, "all")]
         self.screen_title = title
         try:
             self.getControl(712).setLabel(title)
@@ -475,15 +611,16 @@ class SmoothWindow(xbmcgui.WindowXML):
             self.results = []
             self.page_next = None
             self._fill_rail([])
-            self._show(view)
+            self._show(view, remember=False)
             empty = "Search for a movie or show" if view == "search" else "No titles available"
             self._note(empty)
             return
         self.results = list(rows)
         self.page_next = nxt
         self._fill_rail(self.results)
+        self._mark_format()
         self.origin = "menu"
-        self._show(view)
+        self._show(view, remember=False)
         self._apply_hero(self.results[0])
 
     def _fill_rail(self, rows):
@@ -511,32 +648,45 @@ class SmoothWindow(xbmcgui.WindowXML):
         if listing.getSelectedPosition() + 80 < listing.size():
             return
         try:
-            if nxt.get("feed") is not None:
-                page = self.client.browse_feed(nxt["feed"])
-            else:
-                page = self.client.catalog_page(nxt["kind"], nxt["ref"], nxt.get("offset") or 0)
+            added = []
+            hops = 0
+            page = None
+            while hops < 6:
+                if nxt.get("feed") is not None:
+                    page = self.client.browse_feed(nxt["feed"])
+                else:
+                    page = self.client.catalog_page(nxt["kind"], nxt["ref"], nxt.get("offset") or 0)
+                fresh = [row for row in page["rows"] if row.get("title")]
+                self.master_rows.extend(fresh)
+                added.extend(row for row in fresh if keep_row(row, self.format))
+                nxt = page["next"]
+                self.page_next = nxt
+                if added or not nxt:
+                    break
+                hops += 1
         except DisneyError as error:
             _surface(error, self)
             self.page_next = None
             return
-        self.page_next = page["next"]
-        self.results.extend(page["rows"])
-        for row in page["rows"]:
+        self.results.extend(added)
+        for row in added:
             listing.addItem(_rail_item(row))
 
     def _activate(self, item):
         try:
             if not item:
                 return
+            if self.view == "episodes" and item.get("resource_id"):
+                play_now(self.client, item["resource_id"], item)
+                return
             if item.get("feed"):
                 page = self.client.browse_feed(item["feed"])
                 self._open_rows(page["rows"], page["next"], item.get("title") or "Genre")
                 return
-            if item.get("season_id") and item.get("resource_id"):
-                self._apply_hero(item)
-                self._show("details")
+            if item.get("media_kind") == "series" and item.get("page_id"):
+                self._open_seasons(item, self.client.browse_ref("page", item["page_id"]))
                 return
-            if item.get("season_id"):
+            if item.get("season_id") and not item.get("resource_id"):
                 page = self.client.catalog_page("season", item["season_id"])
                 self._open_episodes(item, page["rows"], page["next"])
                 return
@@ -549,13 +699,16 @@ class SmoothWindow(xbmcgui.WindowXML):
                 return
             if item.get("page_id") and not item.get("resource_id"):
                 rows = self.client.browse_ref("page", item["page_id"])
-                if any(row.get("season_id") for row in rows):
+                if any(row.get("season_id") for row in rows) or item.get("media_kind") == "episode":
                     self._open_seasons(item, rows)
                     return
+            if item.get("page_id") and item.get("media_kind") == "episode":
+                self._open_seasons(item, self.client.browse_ref("page", item["page_id"]))
+                return
         except DisneyError as error:
             _surface(error, self)
             return
-        self.origin = self.view if self.view in ("home", "search", "brands") else "menu"
+        self.origin = self.view if self.view in ("home", "search", "brands", "studios", "continue") else "menu"
         self._apply_hero(item)
         self._show("details")
 
@@ -654,11 +807,7 @@ class SmoothWindow(xbmcgui.WindowXML):
             # TitleOrb is 500px at (280,20). ContentRail cards are 142x140 with a 134x105 poster.
             self._place(201, 560, 40, 1000, 1000)
             self._hide(202)
-            self._hide(253)
-            self._hide(203)
-            self._hide(204)
             self._hide(205)
-            self._hide(206)
             for index, art_id in enumerate(HOME_ART):
                 top = 130 + index * 280
                 self._place(art_id, 66, top, 268, 210)
@@ -688,7 +837,9 @@ class SmoothWindow(xbmcgui.WindowXML):
                 self._hide(control_id)
             y += 40 + 20
             self._place(317, 960, y, 876, 72)
-            y += 72 + 16
+            y += 72 + 8
+            self._place(321, 960, y, 876, 36)
+            y += 36
             # Play 113, gap 13, Trailer 120, gap 13, Watchlist 132. All doubled.
             self._place(306, 960, y, 226, 78)
             self._place(308, 1212, y, 240, 78)
@@ -699,6 +850,118 @@ class SmoothWindow(xbmcgui.WindowXML):
             for control_id, (x, y) in zip(BRANDS, slots):
                 self._place(control_id, x, y, 220, 80)
 
+    def _set_format(self, fmt):
+        """Refresh the open collection. A filter change is not a new Back screen."""
+        self.format = fmt
+        self.results = [row for row in self.master_rows if keep_row(row, fmt)]
+        self._fill_rail(self.results)
+        self._mark_format()
+        if self.results:
+            self._apply_hero(self.results[0])
+
+    def _mark_format(self):
+        labels = {720: ("all", "All"), 721: ("tv", "TV"), 722: ("movies", "Movies")}
+        active = None
+        for control_id, (name, label) in labels.items():
+            try:
+                button = self.getControl(control_id)
+                button.setLabel(label)
+                if name == self.format:
+                    active = button
+            except RuntimeError:
+                return
+        if active is None:
+            return
+        try:
+            mark = self.getControl(723)
+            mark.setPosition(active.getX() + max(0, active.getWidth() // 2 - 26), active.getY() + active.getHeight() - 8)
+            mark.setVisible(True)
+        except RuntimeError:
+            pass
+
+    def _resume_focused(self):
+        if not self.results:
+            return
+        index = self.getControl(700).getSelectedPosition()
+        if index < 0 or index >= len(self.results):
+            return
+        row = self.results[index]
+        if row.get("resource_id"):
+            try:
+                play_now(self.client, row["resource_id"], row)
+            except DisneyError as error:
+                _surface(error, self)
+            return
+        self._activate(row)
+
+    def _open_studios(self, rows):
+        self._remember()
+        self.studio_rows = [row for row in rows or [] if row.get("title")]
+        self.studio_index = 0
+        try:
+            self.getControl(540).setLabel("Hulu")
+        except RuntimeError:
+            pass
+        for control_id in BRANDS:
+            self.getControl(control_id).setVisible(False)
+        for control_id in BRAND_IMAGES:
+            self._hide(control_id)
+        self._show("studios", remember=False)
+        self._paint_studios()
+
+    def _paint_studios(self):
+        start, slot, visible = studio_window(len(self.studio_rows), self.studio_index)
+        length = 0.0
+        try:
+            from resources.lib.arc import guide_length
+
+            length = guide_length()
+        except Exception:
+            length = 1.0
+        for index, control_id in enumerate((560, 561, 562, 563, 564)):
+            button = self.getControl(control_id)
+            image_id = 570 + index
+            if index >= visible:
+                button.setVisible(False)
+                self._hide(image_id)
+                continue
+            row = self.studio_rows[start + index]
+            distance = length / 2.0 + (index - (visible - 1) / 2.0) * 104.0
+            cx, cy, rotation = place(distance)
+            color = (241, 96, 89, 255) if index == slot else (242, 237, 226, 255)
+            path, size = _curve_plate(
+                row,
+                os.path.join(os.environ.get("KODIDISNEY_SHOTS", "/tmp/kodidisney-shots"), "studio-%s.png" % index),
+                rotation,
+                color,
+                34,
+                168,
+            )
+            button.setLabel("")
+            button.setVisible(True)
+            button.setPosition(int(cx - size[0] / 2), int(cy - size[1] / 2))
+            button.setWidth(size[0])
+            button.setHeight(max(46, size[1]))
+            try:
+                image = self.getControl(image_id)
+                image.setImage(path, False)
+                image.setPosition(int(cx - size[0] / 2), int(cy - size[1] / 2))
+                image.setWidth(size[0])
+                image.setHeight(size[1])
+                image.setVisible(True)
+            except RuntimeError:
+                button.setLabel(row.get("title") or "")
+            if index == slot:
+                self._mark_under(control_id)
+                self._apply_arc_hero(row, 501)
+        self.setFocusId(560 + slot)
+
+    def _activate_studio(self, control_id):
+        start, _slot, visible = studio_window(len(self.studio_rows), self.studio_index)
+        index = control_id - 560
+        if 0 <= index < visible:
+            self._activate(self.studio_rows[start + index])
+
     def _arc_item(self, buttons, rows, control_id):
         if not rows or control_id not in buttons:
             return None
@@ -707,46 +970,106 @@ class SmoothWindow(xbmcgui.WindowXML):
             return rows[index]
         return None
 
-    def _genre_window(self):
-        return self.genre_rows[self.genre_start:self.genre_start + 6]
+    def _nudge_arc(self, delta):
+        if self.view == "studios":
+            nxt = self.studio_index + delta
+            if 0 <= nxt < len(self.studio_rows):
+                self.studio_index = nxt
+                self._paint_studios()
+        elif self.view == "brands":
+            nxt = self.brand_index + delta
+            if 0 <= nxt < len(self.brand_rows):
+                self.brand_index = nxt
+                self._paint_brands()
+        elif self.view == "genres":
+            nxt = self.genre_index + delta
+            if 0 <= nxt < len(self.genre_rows):
+                self.genre_index = nxt
+                self._paint_genres()
+
+    def _activate_curve(self, control_id):
+        index = self.curve_map.get(control_id)
+        rows = self.brand_rows if control_id in BRANDS else self.genre_rows
+        if index is None or index < 0 or index >= len(rows):
+            return
+        if control_id in BRANDS:
+            self.brand_index = index
+        else:
+            self.genre_index = index
+        self._activate(rows[index])
+
+    def _paint_brands(self):
+        for control_id in (560, 561, 562, 563, 564, 570, 571, 572, 573, 574):
+            try:
+                self.getControl(control_id).setVisible(False)
+            except RuntimeError:
+                pass
+        self._paint_curve(self.brand_rows, self.brand_index, BRANDS, BRAND_IMAGES, 501, "brand", 519)
 
     def _paint_genres(self):
-        window = self._genre_window()
-        for index, control_id in enumerate(GENRE_BUTTONS):
-            button = self.getControl(control_id)
-            if index < len(window):
-                title = window[index].get("title") or ""
-                if title.lower() == "action/adventure":
-                    title = "Action"
-                button.setLabel(title)
-                button.setVisible(True)
-            else:
-                button.setLabel("")
-                button.setVisible(False)
+        self._paint_curve(self.genre_rows, self.genre_index, GENRE_BUTTONS, GENRE_IMAGES, 601, "genre", 619)
         total = len(self.genre_rows)
-        label = "" if total <= 6 else "%s / %s" % (self.genre_start + 1, total)
+        label = "" if total <= 6 else "%s / %s" % (self.genre_index + 1, total)
         try:
             self.getControl(631).setLabel(label)
         except RuntimeError:
             pass
-        if window:
-            self._apply_arc_hero(window[min(len(window) - 1, 0)], 601)
 
-    def _sync_arc_focus(self):
-        focus = self.getFocusId()
-        if self.view == "brands" and focus in BRANDS:
-            item = self._arc_item(BRANDS, self.brand_rows, focus)
-            if item:
-                self._apply_arc_hero(item, 501)
-                self._mark_under(focus)
-        elif self.view == "genres" and focus in GENRE_BUTTONS:
-            item = self._arc_item(GENRE_BUTTONS, self._genre_window(), focus)
-            if item:
-                self._apply_arc_hero(item, 601)
-                total = len(self.genre_rows)
-                if total > 6:
-                    index = self.genre_start + GENRE_BUTTONS.index(focus) + 1
-                    self.getControl(631).setLabel("%s / %s" % (index, total))
+    def _paint_curve(self, rows, selected, buttons, images, hero_id, prefix, mark_id):
+        labels = [row.get("title") or "" for row in rows]
+        slots = guide_slots(labels, selected)
+        self.curve_map = {}
+        folder = os.environ.get("KODIDISNEY_SHOTS", "/tmp/kodidisney-shots")
+        focused = None
+        for index, control_id in enumerate(buttons):
+            image_id = images[index]
+            if index >= len(slots):
+                try:
+                    self.getControl(control_id).setVisible(False)
+                except RuntimeError:
+                    pass
+                self._hide(image_id)
+                continue
+            slot = slots[index]
+            row = rows[slot["index"]]
+            color = (241, 96, 89, 255) if slot["index"] == selected else (242, 237, 226, 255)
+            path, size = _curve_plate(
+                row,
+                os.path.join(folder, "%s-%s.png" % (prefix, index)),
+                slot["rotation"],
+                color,
+                max(22, int(slot["font"] * 2)),
+                max(90, int(slot["width"] * 2) - 16),
+            )
+            try:
+                button = self.getControl(control_id)
+                button.setLabel("")
+                button.setVisible(True)
+                button.setPosition(int(slot["cx"] - size[0] / 2), int(slot["cy"] - size[1] / 2))
+                button.setWidth(size[0])
+                button.setHeight(max(48, size[1]))
+            except RuntimeError:
+                button = None
+            try:
+                image = self.getControl(image_id)
+                image.setImage(path, False)
+                image.setPosition(int(slot["cx"] - size[0] / 2), int(slot["cy"] - size[1] / 2))
+                image.setWidth(size[0])
+                image.setHeight(size[1])
+                image.setVisible(True)
+            except RuntimeError:
+                if button is not None:
+                    button.setLabel(labels[slot["index"]])
+            self.curve_map[control_id] = slot["index"]
+            if slot["index"] == selected:
+                focused = control_id
+                self._mark_under(control_id, mark_id)
+                self._apply_arc_hero(row, hero_id)
+        if focused is not None:
+            try:
+                self.setFocusId(focused)
+            except RuntimeError:
+                pass
 
     def _mark_under(self, button_id, mark_id=519):
         try:
@@ -757,7 +1080,21 @@ class SmoothWindow(xbmcgui.WindowXML):
         mark.setPosition(button.getX() + max(0, button.getWidth() // 2 - 36), button.getY() + button.getHeight() - 6)
 
     def _apply_arc_hero(self, row, image_id):
-        art = _circle(row.get("art") or row.get("poster") or "") or row.get("art") or row.get("poster") or ""
+        logo = _local_image(row.get("logo") or "")
+        if logo:
+            import hashlib
+
+            key = hashlib.sha1(logo.encode("utf-8")).hexdigest()[:10]
+            dest = os.path.join(
+                os.environ.get("KODIDISNEY_SHOTS", "/tmp/kodidisney-shots"),
+                "arc-circle-%s-%s.png" % (image_id, key),
+            )
+            try:
+                art = render_mark_circle(logo, dest)
+            except Exception:
+                art = ""
+        else:
+            art = _circle(row.get("art") or row.get("poster") or "") or row.get("art") or row.get("poster") or ""
         if not art:
             return
         try:
@@ -766,6 +1103,7 @@ class SmoothWindow(xbmcgui.WindowXML):
             pass
 
     def _open_seasons(self, item, rows):
+        self._remember()
         self.season_rows = [row for row in rows if row.get("season_id")]
         listing = self.getControl(820)
         listing.reset()
@@ -782,26 +1120,34 @@ class SmoothWindow(xbmcgui.WindowXML):
         art = _circle(item.get("art") or "") or item.get("art") or ""
         if art:
             self.getControl(801).setImage(art, False)
-        self._show("seasons")
+        self._show("seasons", remember=False)
 
-    def _open_episodes(self, season, rows, nxt):
-        self.episode_rows = [row for row in rows or [] if row.get("title")]
-        self.page_next = nxt
+    def _fill_named_list(self, control_id, rows):
+        listing = self.getControl(control_id)
+        listing.reset()
+        for row in rows:
+            entry = xbmcgui.ListItem(label=row.get("title") or "Season")
+            entry.setLabel2(row.get("plot") or row.get("meta") or "")
+            listing.addItem(entry)
+
+    def _fill_episode_list(self, rows):
         listing = self.getControl(910)
         listing.reset()
-        for row in self.episode_rows:
-            entry = xbmcgui.ListItem(label=row.get("title") or "Episode")
-            entry.setLabel2(row.get("plot") or "")
-            art = row.get("poster") or row.get("art") or ""
-            if art:
-                entry.setArt({"thumb": art, "icon": art})
-            listing.addItem(entry)
+        for row in rows:
+            listing.addItem(_episode_item(row))
+
+    def _open_episodes(self, season, rows, nxt):
+        self._remember()
+        self.episode_rows = [row for row in rows or [] if row.get("title")]
+        self.page_next = nxt
+        self.season_item = season
+        self._fill_episode_list(self.episode_rows)
         self.getControl(902).setLabel(season.get("title") or "")
         self.getControl(903).setLabel(season.get("title") or "Episodes")
         art = _circle(season.get("art") or "") or season.get("art") or ""
         if art:
             self.getControl(901).setImage(art, False)
-        self._show("episodes")
+        self._show("episodes", remember=False)
 
     def _activate_listed(self, rows, control_id):
         index = self.getControl(control_id).getSelectedPosition()
@@ -912,29 +1258,41 @@ class SmoothWindow(xbmcgui.WindowXML):
         except OSError:
             pass
         hero = _mock_art("hero") or ""
-        if hero:
-            circle = _circle(hero, title="Silver Orchard", meta="TV-MA  ·  2025") or hero
-            self.getControl(130).setImage(circle, False)
+        avatar = _mock_art("avatar") or hero
+        if avatar:
+            self.getControl(130).setImage(_circle(avatar) or avatar, False)
         self.getControl(140).setLabel("Scott")
         self._show("menu", remember=False)
         self._snap(folder, "landing")
+        logo = _mock_art("title-logo")
+        if logo and self._mock:
+            self._mock[0]["logo"] = logo
+            self._mock[0]["progress"] = 25
+            self._mock[0]["duration_ms"] = 6120000
         self._open_rows(self._mock, title="For You")
         self._snap(folder, "for-you")
         names = ("Disney", "Pixar", "Marvel", "Star Wars", "National Geographic", "The Simpsons")
-        self.brand_rows = [{"title": name, "art": hero, "set_id": "brand-%s" % index} for index, name in enumerate(names)]
-        for index, control_id in enumerate(BRANDS):
-            self.getControl(control_id).setLabel(names[index])
-            self.getControl(control_id).setVisible(True)
-        if hero:
-            self.getControl(501).setImage(_circle(hero) or hero, False)
-        self._show("brands")
-        self._mark_under(510)
+        self.brand_rows = [
+            {"title": name, "art": hero, "logo": _mock_art(name.lower().replace(" ", "-")), "set_id": "brand-%s" % index}
+            for index, name in enumerate(names)
+        ]
+        self.brand_index = 4
+        self._show("brands", remember=False)
+        self._paint_brands()
         self._snap(folder, "disney-arc")
-        genres = ("Action", "Comedy", "Drama", "Documentary", "Kids", "Sci-Fi")
-        self.genre_rows = [{"title": name, "set_id": "genre-%s" % index} for index, name in enumerate(genres)]
-        self.genre_start = 0
+        studios = ("FX", "ABC", "Freeform", "Searchlight", "Hulu Originals", "National Geographic", "Onyx")
+        self._open_studios(
+            [
+                {"title": name, "set_id": "studio-%s" % index, "art": hero, "logo": _mock_art(name.lower().replace(" ", "-"))}
+                for index, name in enumerate(studios)
+            ]
+        )
+        self._snap(folder, "hulu-studios")
+        genres = ("Action/Adventure", "Comedy", "Drama", "Documentary", "Kids", "Sci-Fi", "Fantasy")
+        self.genre_rows = [{"title": name, "set_id": "genre-%s" % index, "art": hero} for index, name in enumerate(genres)]
+        self.genre_index = 0
+        self._show("genres", remember=False)
         self._paint_genres()
-        self._show("genres")
         self._snap(folder, "genres")
         self._apply_hero(self._mock[0], art=hero)
         self._show("details")
@@ -942,8 +1300,18 @@ class SmoothWindow(xbmcgui.WindowXML):
         seasons = [{"title": "Season %s" % number, "season_id": "s%s" % number, "plot": "Episodes in this season"} for number in range(1, 6)]
         self._open_seasons(self._mock[0], seasons)
         self._snap(folder, "seasons")
-        self._open_episodes({"title": "Season 1", "art": hero}, self._mock, None)
+        episodes = []
+        for index, row in enumerate(self._mock):
+            item = dict(row)
+            if index == 1:
+                item["progress"] = 40
+                item["duration_ms"] = 1500000
+                item["plot"] = "The harbor lights go out one by one."
+            episodes.append(item)
+        self._open_episodes({"title": "Season 1", "art": hero}, episodes, None)
         self._snap(folder, "episodes")
+        self._open_rows(self._mock, title="Continue watching", view="continue")
+        self._snap(folder, "continue")
         self._open_rows(self._mock, title="Search", view="search")
         self._snap(folder, "search")
         self._open_settings()
@@ -1075,8 +1443,8 @@ def _local_image(src):
     return dest if os.path.isfile(dest) else ""
 
 
-def _circle(src, title="", meta=""):
-    """One circle. TitleOrb's scrim is painted into the home image; there is no second ring."""
+def _circle(src, title="", meta="", scrim=False):
+    """One circle. The home orb gets TitleOrb's scrim; the title stays a separate control."""
     local = _local_image(src)
     if not local:
         return src
@@ -1090,10 +1458,10 @@ def _circle(src, title="", meta=""):
         os.makedirs(folder)
     except OSError:
         pass
-    dest = os.path.join(folder, "circle-%s-%s.png" % (os.path.basename(src), "orb" if title else "plain"))
+    dest = os.path.join(folder, "circle-%s-%s.png" % (os.path.basename(src), "orb" if title or scrim else "plain"))
     size = 1000
     image = _content_square(Image.open(src).convert("RGBA")).resize((size, size), lanczos(Image))
-    if title or meta:
+    if title or meta or scrim:
         shade_h = int(size * 235 / 500)
         shade = Image.new("RGBA", (size, shade_h), (0, 0, 0, 0))
         draw_shade = ImageDraw.Draw(shade)
@@ -1194,6 +1562,36 @@ def _synopsis_block(text):
     return "\n".join(lines), min(256, max(line_h, content_h))
 
 
+def _curve_plate(row, dest, rotation, color, font_px, max_width=280):
+    from resources.lib.arc import genre_caption
+
+    logo = _local_image((row or {}).get("logo") or "")
+    if logo:
+        try:
+            return render_logo(
+                logo,
+                dest,
+                rotation,
+                color,
+                max_height=max(36, int(font_px)),
+                max_width=max(48, int(max_width)),
+            )
+        except Exception:
+            xbmc.log(traceback.format_exc(), getattr(xbmc, "LOGWARNING", 2))
+    return render_label(genre_caption((row or {}).get("title") or ""), dest, rotation, color, font_px)
+
+
+def _episode_item(row):
+    clock = watch_label(row.get("progress"), row.get("duration_ms") or 0)
+    plot = row.get("plot") or ""
+    entry = xbmcgui.ListItem(label=row.get("title") or "Episode")
+    entry.setLabel2("  ·  ".join(part for part in (plot, clock) if part))
+    art = row.get("poster") or row.get("art") or ""
+    if art:
+        entry.setArt({"thumb": art, "icon": art})
+    return entry
+
+
 def _rail_item(row):
     item = xbmcgui.ListItem(label=row.get("title") or "")
     art = row.get("poster") or row.get("art") or ""
@@ -1287,8 +1685,9 @@ def _showcase_titles():
 
 def _mock_art(kind):
     root = os.environ.get("KODIDISNEY_MOCKUPS", "")
-    path = os.path.join(root, kind + ".jpg")
-    if root and os.path.isfile(path):
-        return path
+    for ext in (".png", ".jpg"):
+        path = os.path.join(root, kind + ext)
+        if root and os.path.isfile(path):
+            return path
     return ""
 

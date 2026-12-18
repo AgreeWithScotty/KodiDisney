@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <addons>
-<addon id="plugin.video.kodidisney" name="Smooth Disney+" version="0.2.12" provider-name="AgreeWithScotty">
+<addon id="plugin.video.kodidisney" name="Smooth Disney+" version="0.2.13" provider-name="AgreeWithScotty">
   <requires>
     <import addon="xbmc.python" version="3.0.1"/>
     <import addon="inputstream.adaptive" version="21.5.0"/>
@@ -16,7 +16,7 @@
     <platform>all</platform>
     <license>GPL-3.0-only</license>
     <source>https://github.com/AgreeWithScotty/KodiDisney</source>
-    <news>0.2.12[CR]- Landing, TitleOrb rail, Disney+ brand arc, genres, seasons, search, and Settings follow Smooth-Dis.</news>
+    <news>0.2.13[CR]- Landing avatar, wordmark, smooth brand/studio/genre arcs, All/TV/Movies, and watch times follow Smooth-Dis 0.7.7.</news>
     <assets>
       <icon>icon.png</icon>
       <fanart>fanart.jpg</fanart>

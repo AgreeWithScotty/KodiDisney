@@ -331,6 +331,7 @@ def main():
     former_stubs_call_disney()
     smooth_dis_gaps()
     old_pillow_paints_the_orb()
+    smooth_077_rules()
 
 
 def otp_redeem_shape():
@@ -1219,6 +1220,68 @@ def old_pillow_paints_the_orb():
         ImageFont.truetype = real_truetype
     print("== old pillow ==")
     print(" title", os.path.getsize(painted), "orb", os.path.getsize(orb))
+
+
+def smooth_077_rules():
+    """0.7.7 filters, watch clocks, Hulu's 5-slot window, and the double-Back exit."""
+    from resources.lib.arc import guide_slots, studio_window
+    from resources.lib.disney import _media_kind, keep_row, left_label, titles, watch_label
+    from resources.lib.ui import clamped_index, exit_decision
+
+    if studio_window(8, 0) != (0, 0, 5):
+        raise SystemExit("studio start %s" % (studio_window(8, 0),))
+    if studio_window(8, 2) != (0, 2, 5):
+        raise SystemExit("studio center %s" % (studio_window(8, 2),))
+    if studio_window(8, 3) != (1, 2, 5):
+        raise SystemExit("studio scroll %s" % (studio_window(8, 3),))
+    if studio_window(8, 7) != (3, 4, 5):
+        raise SystemExit("studio end %s" % (studio_window(8, 7),))
+    olaf = {"title": "Olaf's Frozen Adventure", "media_kind": "movie"}
+    if not keep_row(olaf, "movies") or not keep_row(olaf, "all"):
+        raise SystemExit("short movie was hidden")
+    if keep_row({"media_kind": "trailer", "title": "Trailer"}, "all"):
+        raise SystemExit("trailer kept")
+    if keep_row({"media_kind": "short", "title": "Short"}, "movies"):
+        raise SystemExit("short kept")
+    if keep_row({"media_kind": "movie"}, "tv") or not keep_row({"media_kind": "series"}, "tv"):
+        raise SystemExit("tv filter")
+    trailer = {"type": "trailer", "visuals": {"title": "Preview", "metastringParts": {"runtime": {"text": "90s"}}}}
+    movie = {"visuals": {"title": "Olaf's Frozen Adventure", "metastringParts": {"runtime": {"text": "22m"}}}}
+    if _media_kind(trailer) != "trailer" or _media_kind(movie) != "movie":
+        raise SystemExit("kinds %s %s" % (_media_kind(trailer), _media_kind(movie)))
+    if watch_label(None) != "" or watch_label(100) != "Watched" or watch_label(0) != "Unwatched":
+        raise SystemExit("watch edges")
+    if watch_label(25, 60000) != "~0:15 played  ·  ~0:45 left":
+        raise SystemExit(watch_label(25, 60000))
+    if exit_decision(False, 0, 10) != "prompt" or exit_decision(True, 8, 10) != "close":
+        raise SystemExit("double back")
+    if exit_decision(True, 0, 10) != "prompt":
+        raise SystemExit("back expired")
+    if left_label(25, 60000) != "~0:45 left" or left_label(100, 60000) != "Watched" or left_label(None) != "":
+        raise SystemExit(left_label(25, 60000))
+    trailer = {
+        "type": "view",
+        "contentType": "trailer",
+        "visuals": {"title": "Preview"},
+        "actions": [{"type": "playback", "resourceId": "trailer-resource"}],
+    }
+    if titles(trailer):
+        raise SystemExit("trailer with a play id was kept")
+    olaf_page = {
+        "type": "view",
+        "visuals": {"title": "Olaf's Frozen Adventure", "metastringParts": {"runtime": {"runtimeMs": 1320000}}},
+        "actions": [{"type": "playback", "resourceId": "olaf"}],
+    }
+    olaf_rows = titles(olaf_page)
+    if not olaf_rows or olaf_rows[0]["media_kind"] != "movie" or olaf_rows[0]["duration_ms"] != 1320000:
+        raise SystemExit("olaf %s" % (olaf_rows,))
+    slots = guide_slots(["Disney", "Pixar", "Marvel", "Star Wars", "National Geographic", "The Simpsons"], 4)
+    if not any(slot["index"] == 4 for slot in slots):
+        raise SystemExit("national geographic left the arc %s" % (slots,))
+    if clamped_index(8, 7) != 7 or clamped_index(8, 99) != 7 or clamped_index(0, 3) != 0:
+        raise SystemExit("scroll restore")
+    print("== smooth 0.7.7 ==")
+    print(" studios", studio_window(8, 7), "watch", watch_label(25, 60000), "arc", len(slots))
 
 
 if __name__ == "__main__":

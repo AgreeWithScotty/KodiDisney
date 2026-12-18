@@ -1,3 +1,10 @@
+0.2.13
+- The landing circle is only the profile avatar. The header uses the trimmed Smooth Disney+ wordmark.
+- The first Back on the menu says "Hit Back again to exit"; a second Back within 3 seconds closes the add-on.
+- Disney+, Hulu, and Genres share one smooth quadratic arc. Hulu is a 5-slot studio arc, not a poster rail.
+- Collection screens have frameless All / TV / Movies filters. Disney shorts and trailers are hidden, with no runtime cutoff.
+- Title circles prefer a transparent title logo. Watched and remaining times use the 0.7.6 clocks.
+
 0.2.12
 - Landing matches Smooth-Dis: profile circle, For You through Continue Watching, Search, and Settings.
 - For You, Hulu, ESPN, Watchlist, Continue Watching, and Search use the left poster rail and the 500px TitleOrb.
