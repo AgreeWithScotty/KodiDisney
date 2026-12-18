@@ -1,3 +1,9 @@
+0.2.16
+- Disney API calls share a keep-alive connection per host, send gzip, and still retry a TLS timeout over IPv4.
+- A section renders after its first page. Further pages load when you scroll, and a repeat open comes from memory.
+- The landing screen prefetches For You, Disney+, Hulu, Genres, and Watchlist in the background after it is already on screen.
+- Poster, hero, and logo URLs ask Disney for a JPEG or PNG at the size of that control, and the picture is not blanked when the focus moves.
+
 0.2.15
 - The landing avatar is a focusable control. Choosing a profile switches the account, including a PIN when Disney requires one, and reloads that profile's picture.
 - Title, detail, season, episode, and brand circles are Kodi image controls pointed at the HTTPS artwork URL, with a static circle cutout. Python no longer downloads or decodes those pictures before the screen opens.

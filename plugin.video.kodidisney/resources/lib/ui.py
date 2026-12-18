@@ -97,6 +97,13 @@ def exit_decision(view, action_id, button_code=0):
     return "stay"
 
 
+def image_update(current, url):
+    """Never blank the control, and never ask Kodi to reload the same URL."""
+    if not url or url == current:
+        return current, False
+    return url, True
+
+
 def clamped_index(size, saved):
     if size <= 0:
         return 0
@@ -217,7 +224,7 @@ class SmoothWindow(xbmcgui.WindowXML):
             return
         if self.client and self.client.load_session():
             self._show("menu")
-            self._load_avatar()
+            self._start_quiet()
         else:
             self._show("signin")
 
@@ -233,6 +240,7 @@ class SmoothWindow(xbmcgui.WindowXML):
             if sign_in(self.client):
                 self.history = []
                 self._show("menu", remember=False)
+                self._start_quiet()
             return
         if control_id == 111:
             self._open_home()
@@ -522,12 +530,11 @@ class SmoothWindow(xbmcgui.WindowXML):
         # Kodi's image control loads the HTTPS URL. Python must not download or
         # Pillow-decode it; that path stayed blank on Windows and blocked the screen.
         url = display_art(self._with_progress(item), art)
-        if url:
-            self.getControl(301).setImage(url, True)
-            self.getControl(201).setImage(url, True)
+        self._show_image(301, url)
+        self._show_image(201, url)
         logo = item.get("logo") or ""
         if logo:
-            self.getControl(253).setImage(logo, False)
+            self._show_image(253, logo)
             self.getControl(253).setVisible(True)
             self._hide(203)
         else:
@@ -571,10 +578,39 @@ class SmoothWindow(xbmcgui.WindowXML):
             xbmc.log("Smooth Disney+ profile picture was not returned", getattr(xbmc, "LOGWARNING", 2))
             self._note("Profile picture did not load.")
             return
+        self._show_image(130, image)
+
+    def _show_image(self, control_id, url):
+        shown = getattr(self, "_shown_images", None)
+        if shown is None:
+            self._shown_images = {}
+            shown = self._shown_images
+        nxt, changed = image_update(shown.get(control_id), url)
+        if not changed:
+            return
         try:
-            self.getControl(130).setImage(image, True)
+            self.getControl(control_id).setImage(nxt, True)
         except RuntimeError:
-            pass
+            return
+        shown[control_id] = nxt
+
+    def _start_quiet(self):
+        """Catalog prewarm starts only after the landing screen is already up."""
+        if getattr(self, "_quiet_started", False):
+            return
+        self._quiet_started = True
+        threading.Thread(target=self._quiet, daemon=True).start()
+
+    def _quiet(self):
+        try:
+            if self.client:
+                self.client.prewarm()
+        except Exception:
+            xbmc.log(traceback.format_exc(), getattr(xbmc, "LOGWARNING", 2))
+        try:
+            self._load_avatar()
+        except Exception:
+            xbmc.log(traceback.format_exc(), getattr(xbmc, "LOGWARNING", 2))
 
     def _open_home(self):
         if self.showcase:
@@ -1122,13 +1158,7 @@ class SmoothWindow(xbmcgui.WindowXML):
         mark.setPosition(button.getX() + max(0, button.getWidth() // 2 - 36), button.getY() + button.getHeight() - 6)
 
     def _apply_arc_hero(self, row, image_id):
-        url = display_art(row)
-        if not url:
-            return
-        try:
-            self.getControl(image_id).setImage(url, True)
-        except RuntimeError:
-            pass
+        self._show_image(image_id, display_art(row))
 
     def _with_progress(self, row):
         if not row or not self.client:
@@ -1196,9 +1226,7 @@ class SmoothWindow(xbmcgui.WindowXML):
             self.getControl(804).setText(item.get("synopsis") or item.get("plot") or "")
         except RuntimeError:
             pass
-        art = display_art(item)
-        if art:
-            self.getControl(801).setImage(art, True)
+        self._show_image(801, display_art(item))
         self._show("seasons", remember=False)
 
     def _fill_named_list(self, control_id, rows):
@@ -1224,9 +1252,7 @@ class SmoothWindow(xbmcgui.WindowXML):
         self._fill_episode_list(self.episode_rows)
         self.getControl(902).setLabel(season.get("title") or "")
         self.getControl(903).setLabel(season.get("title") or "Episodes")
-        art = display_art(season)
-        if art:
-            self.getControl(901).setImage(art, True)
+        self._show_image(901, display_art(season))
         self._show("episodes", remember=False)
 
     def _activate_listed(self, rows, control_id):

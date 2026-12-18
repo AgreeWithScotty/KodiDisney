@@ -337,6 +337,7 @@ def main():
     landing_circle_has_a_clear_margin()
     landing_back_closes_immediately()
     scott_0215_fixes()
+    fast_0216()
 
 
 def otp_redeem_shape():
@@ -755,9 +756,9 @@ def artwork_and_avatar_follow_android():
     }
     hero = _artwork(hero_node)
     poster = _poster(hero_node)
-    if hero != "https://disney.images.edge.bamgrid.com/ripcut-delivery/v2/variant/disney/HERO_ID/scale?width=1200":
+    if hero != "https://disney.images.edge.bamgrid.com/ripcut-delivery/v2/variant/disney/HERO_ID/scale?width=900&format=jpeg":
         raise SystemExit("hero %s" % hero)
-    if poster != "https://disney.images.edge.bamgrid.com/ripcut-delivery/v2/variant/disney/POSTER_ID/scale?width=320":
+    if poster != "https://disney.images.edge.bamgrid.com/ripcut-delivery/v2/variant/disney/POSTER_ID/scale?width=400&format=jpeg":
         raise SystemExit("poster %s" % poster)
     direct = {"visuals": {"artwork": {"standard": {"background": {"1.78": {"url": "https://images.example.test/hero.jpg"}}}}}}
     if _artwork(direct) != "https://images.example.test/hero.jpg":
@@ -1542,6 +1543,150 @@ def scott_0215_fixes():
         raise SystemExit(row)
     print("== scott 0.2.15 ==")
     print(" profile", client.calls[-1], "art", hero, "episodes", label_one, label_two)
+
+
+def fast_0216():
+    """Keep-alive, catalog cache, one-page open, and artwork that never blanks."""
+    import gzip as gzip_mod
+    import tempfile
+
+    from resources.lib import disney
+    from resources.lib.disney import Client
+    from resources.lib.ui import image_update
+
+    class Response(object):
+        status = 200
+
+        def __init__(self, body, encoding):
+            self._body = body
+            self._encoding = encoding
+
+        def read(self):
+            return self._body
+
+        def getheader(self, name):
+            if name.lower() == "content-encoding":
+                return self._encoding
+            return ""
+
+    class Conn(object):
+        made = 0
+
+        def __init__(self, host, port=None, timeout=None):
+            Conn.made += 1
+            self.headers = {}
+
+        def request(self, method, path, body=None, headers=None):
+            self.headers = headers or {}
+
+        def getresponse(self):
+            return Response(gzip_mod.compress(b'{"ok": true}'), "gzip")
+
+        def close(self):
+            pass
+
+    pool = disney._POOL
+    original = pool.connect
+    Conn.made = 0
+    pool.connect = lambda scheme, host, port, timeout, ipv4: Conn(host, port, timeout)
+    try:
+        first = disney.urllib_transport("https://disney.api.edge.bamgrid.com/explore/v1.10/set/one", None, {})
+        second = disney.urllib_transport("https://disney.api.edge.bamgrid.com/explore/v1.10/set/two", None, {"Accept": "application/json"})
+    finally:
+        pool.connect = original
+        with pool._lock:
+            pool._idle.clear()
+    if Conn.made != 1 or first != {"ok": True} or second != {"ok": True}:
+        raise SystemExit("pool %s %s" % (Conn.made, first))
+    sent = Conn.made
+    if sent != 1:
+        raise SystemExit("connection was not reused")
+
+    calls = []
+
+    def transport(url, payload, headers):
+        calls.append(url)
+        if url.endswith("/envelope"):
+            return {"accepted": True}
+        if "refId=watchlist" in url:
+            return {"data": {"deeplink": {"actions": [{"type": "browse", "pageId": "watch-page"}]}}}
+        if "refId=movies" in url:
+            return {"data": {"deeplink": {"actions": [{"type": "browse", "pageId": "movies-page"}]}}}
+        if "refId=series" in url:
+            return {"data": {"deeplink": {"actions": [{"type": "browse", "pageId": "series-page"}]}}}
+        if "watch-page" in url or "movies-page" in url or "series-page" in url:
+            return {"data": {"page": {"containers": [{"type": "set", "id": "shelf", "visuals": {"title": "Featured"}}]}}}
+        if "/set/shelf" in url and "offset=0" in url:
+            return {
+                "data": {
+                    "set": {
+                        "items": [
+                            {
+                                "type": "view",
+                                "visuals": {"title": "Andor"},
+                                "actions": [{"type": "playback", "resourceId": "andor"}],
+                            }
+                        ],
+                        "pagination": {"hasMore": True},
+                    }
+                }
+            }
+        raise SystemExit("unexpected %s" % url)
+
+    folder = tempfile.mkdtemp(prefix="kodidisney-fast-")
+    client = Client(folder, transport=transport)
+    client.save_session("access-token", "refresh-token", "profile-1", "session-1")
+    page = client.catalog_page("set", "shelf")
+    if not page["next"] or len(calls) != 1:
+        raise SystemExit("first page blocked %s %s" % (len(calls), page["next"]))
+    again = client.catalog_page("set", "shelf")
+    if len(calls) != 1 or again["rows"][0]["title"] != "Andor":
+        raise SystemExit("set cache missed")
+    client.catalog_page("deeplink", "watchlist")
+    marked = len(calls)
+    client.catalog_page("deeplink", "watchlist")
+    if len(calls) != marked:
+        raise SystemExit("deeplink was fetched twice")
+    client.genre_rows()
+    marked = len(calls)
+    client.genre_rows()
+    if len(calls) != marked:
+        raise SystemExit("genres were fetched twice")
+    client.save_watchlist("watch-page", "act", True)
+    client.catalog_page("deeplink", "watchlist")
+    if len(calls) == marked:
+        raise SystemExit("watchlist cache survived a change")
+
+    from resources.lib.disney import _artwork, _logo, _poster
+
+    node = {
+        "visuals": {
+            "artwork": {
+                "standard": {
+                    "background": {"1.78": {"imageId": "HERO"}},
+                    "tile": {"0.71": {"imageId": "POSTER"}},
+                    "title_treatment": {"1.78": {"url": "https://disney.images.edge.bamgrid.com/ripcut-delivery/v2/variant/disney/LOGO/scale?width=100"}},
+                }
+            }
+        }
+    }
+    hero = _artwork(node)
+    poster = _poster(node)
+    logo = _logo(node)
+    if "width=900" not in hero or "format=jpeg" not in hero:
+        raise SystemExit(hero)
+    if "width=400" not in poster or "format=jpeg" not in poster:
+        raise SystemExit(poster)
+    if "width=500" not in logo or "format=png" not in logo:
+        raise SystemExit(logo)
+    if image_update("https://cdn/a.jpg", "https://cdn/a.jpg")[1]:
+        raise SystemExit("same art was set again")
+    if image_update("https://cdn/a.jpg", "")[1]:
+        raise SystemExit("art was blanked")
+    if image_update("https://cdn/a.jpg", "https://cdn/b.jpg") != ("https://cdn/b.jpg", True):
+        raise SystemExit("new art was not applied")
+    print("== fast 0.2.16 ==")
+    print(" reused", Conn.made, "hero", hero)
 
 
 if __name__ == "__main__":

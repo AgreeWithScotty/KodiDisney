@@ -7,16 +7,19 @@ made later by inputstream.adaptive. This module does not handle CDM data.
 """
 
 import base64
+import gzip
 import http.client
 import json
 import re
 import socket
 import ssl
+import threading
 import time
 import uuid
 import urllib.error
 import urllib.parse
 import urllib.request
+import zlib
 from pathlib import Path
 
 CLIENT = "disney-svod-3d9324fc"
@@ -160,9 +163,153 @@ def _handshake_timeout(error):
     return "timed out" in text or "handshake" in text or "_ssl.c" in text
 
 
+class _PoolResponse(object):
+    def __init__(self, status, body):
+        self.status = status
+        self._body = body or b""
+
+    def read(self, limit=None):
+        if limit is None:
+            return self._body
+        return self._body[:limit]
+
+
+class ConnectionPool(object):
+    """One idle TLS socket per host. A handshake timeout opens the next socket with IPv4."""
+
+    def __init__(self):
+        self._lock = threading.Lock()
+        self._idle = {}
+
+    def connect(self, scheme, host, port, timeout, ipv4):
+        if scheme == "http":
+            return http.client.HTTPConnection(host, port, timeout=timeout)
+        if ipv4:
+            return _IPv4HTTPSConnection(host, port, timeout=timeout)
+        return http.client.HTTPSConnection(host, port, timeout=timeout)
+
+    def exchange(self, request, timeout, ipv4=False):
+        parts = urllib.parse.urlsplit(request.full_url)
+        host = parts.hostname
+        port = parts.port or (443 if parts.scheme == "https" else 80)
+        path = parts.path or "/"
+        if parts.query:
+            path += "?" + parts.query
+        headers = {}
+        for key, value in request.header_items():
+            headers[key] = value
+        headers["Connection"] = "keep-alive"
+        if not any(key.lower() == "accept-encoding" for key in headers):
+            headers["Accept-Encoding"] = "gzip, deflate"
+        key = (parts.scheme, host, port, bool(ipv4))
+        last = None
+        for _stale in range(2):
+            conn = self._borrow(key, parts.scheme, host, port, timeout, ipv4)
+            try:
+                conn.request(request.get_method(), path, body=request.data, headers=headers)
+                response = conn.getresponse()
+                raw = response.read()
+                raw = _decode_body(raw, response.getheader("Content-Encoding"))
+                status = response.status
+                self._recycle(key, conn)
+                return _PoolResponse(status, raw)
+            except Exception as error:
+                self._discard(key, conn)
+                last = error
+                if not _transient(error):
+                    raise
+        raise last
+
+    def _borrow(self, key, scheme, host, port, timeout, ipv4):
+        with self._lock:
+            pile = self._idle.get(key)
+            if pile:
+                return pile.pop()
+        return self.connect(scheme, host, port, timeout, ipv4)
+
+    def _recycle(self, key, conn):
+        with self._lock:
+            pile = self._idle.setdefault(key, [])
+            pile.append(conn)
+            while len(pile) > 4:
+                extra = pile.pop(0)
+                try:
+                    extra.close()
+                except Exception:
+                    pass
+
+    def _discard(self, key, conn):
+        try:
+            conn.close()
+        except Exception:
+            pass
+        with self._lock:
+            pile = self._idle.get(key) or []
+            self._idle[key] = [item for item in pile if item is not conn]
+
+
+def _decode_body(raw, encoding):
+    encoding = (encoding or "").lower()
+    if not raw or not encoding:
+        return raw or b""
+    if "gzip" in encoding:
+        return gzip.decompress(raw)
+    if "deflate" in encoding:
+        try:
+            return zlib.decompress(raw)
+        except zlib.error:
+            return zlib.decompress(raw, -zlib.MAX_WBITS)
+    return raw
+
+
+_POOL = ConnectionPool()
+
+
 def _urlopen(request, timeout, ipv4=False):
-    opener = _IPV4_OPENER if ipv4 else _OPENER
-    return opener.open(request, timeout=timeout)
+    return _POOL.exchange(request, timeout, ipv4)
+
+
+class CatalogCache(object):
+    """Ten-minute catalog pages and deeplink targets for the signed-in profile."""
+
+    def __init__(self, ttl=600):
+        self.ttl = ttl
+        self._lock = threading.Lock()
+        self._pages = {}
+        self._links = {}
+
+    def get(self, key):
+        with self._lock:
+            item = self._pages.get(key)
+            if not item:
+                return None
+            expires, value = item
+            if time.time() > expires:
+                self._pages.pop(key, None)
+                return None
+            return {"rows": list(value.get("rows") or []), "next": value.get("next")}
+
+    def put(self, key, value):
+        with self._lock:
+            self._pages[key] = (time.time() + self.ttl, {"rows": list(value.get("rows") or []), "next": value.get("next")})
+
+    def deeplink(self, profile, ref):
+        with self._lock:
+            return self._links.get((profile, ref))
+
+    def remember_deeplink(self, profile, ref, page_id):
+        if profile and ref and page_id:
+            with self._lock:
+                self._links[(profile, ref)] = page_id
+
+    def invalidate(self, profile, ref):
+        with self._lock:
+            page_id = self._links.pop((profile, ref), None)
+            self._pages = {
+                key: item
+                for key, item in self._pages.items()
+                if not (key[0] == profile and (key[2] == ref or (page_id and key[2] == page_id)))
+            }
 
 
 def fetch_bytes(url, timeout=8, limit=8 * 1024 * 1024):
@@ -336,6 +483,9 @@ class Client(object):
         self._refreshed = False
         self._avatar_region = ""
         self._avatar_maturity = ""
+        self._ensured = ""
+        self._cache = CatalogCache()
+        self._prewarming = False
 
     def _session_path(self):
         return self.profile / "session.json"
@@ -709,14 +859,18 @@ class Client(object):
         )
         access, refresh = self._tokens(data)
         self.save_session(access, refresh, profile_id)
+        self._ensured = profile_id
 
     def ensure_profile(self):
         """Browse uses the profile token, which switchProfile rotates into place."""
+        if self._ensured:
+            return self._ensured
         session = self.load_session()
         if not session:
             _fail("session")
         if session.get("profileId"):
-            return session["profileId"]
+            self._ensured = session["profileId"]
+            return self._ensured
         profiles, active = self.profiles()
         session = self.load_session() or session
         chosen = active or (profiles[0]["id"] if profiles else "")
@@ -727,25 +881,62 @@ class Client(object):
                 break
         if chosen and row and not row.get("pin"):
             self.switch_profile(chosen)
+            self._ensured = chosen
             return chosen
         if chosen:
             self.save_session(session["accessToken"], session["refreshToken"], chosen)
+            self._ensured = chosen
         return chosen
+
+    def prewarm(self):
+        """Fill the catalog cache after the landing screen is already on screen."""
+        if self._prewarming:
+            return
+        self._prewarming = True
+        try:
+            rails = self.home_rails()
+            if rails:
+                self.catalog_page("set", rails[0].get("set_id") or "")
+            self.brand_rows()
+            try:
+                self.hulu_studios()
+            except DisneyError:
+                pass
+            try:
+                self.genre_rows()
+            except DisneyError:
+                pass
+            try:
+                self.watchlist_titles()
+            except DisneyError:
+                pass
+        finally:
+            self._prewarming = False
 
     def home_rails(self):
         self.ensure_profile()
-        link = self._authed(HOME_DEEPLINK)
-        try:
-            page_id = _browse_page(link["data"]["deeplink"])
-        except (KeyError, TypeError):
-            _fail("home")
+        profile = self._ensured
+        page_id = self._cache.deeplink(profile, "home")
         if not page_id:
-            _fail("home")
+            link = self._authed(HOME_DEEPLINK)
+            try:
+                page_id = _browse_page(link["data"]["deeplink"])
+            except (KeyError, TypeError):
+                _fail("home")
+            if not page_id:
+                _fail("home")
+            self._cache.remember_deeplink(profile, "home", page_id)
+        key = (profile, "rails", page_id, 0)
+        cached = self._cache.get(key)
+        if cached is not None:
+            return cached["rows"]
         page = self._authed(_page_url(page_id))
         try:
-            return rails(page["data"]["page"])
+            found = rails(page["data"]["page"])
         except (KeyError, TypeError):
             _fail("home")
+        self._cache.put(key, {"rows": found, "next": None})
+        return found
 
     def rail(self, set_id):
         self.ensure_profile()
@@ -779,19 +970,27 @@ class Client(object):
         return self.catalog_page(kind, ref_id, offset)["rows"]
 
     def catalog_page(self, kind, ref_id, offset=0):
-        """One provider page, plus the next offset when pagination.hasMore is true."""
+        """One provider page. Later pages stay on the cursor instead of blocking the screen."""
         self.ensure_profile()
+        profile = self._ensured
         kind = kind or ""
         ref_id = ref_id or ""
         offset = int(offset or 0)
         if kind == "deeplink":
-            link = self._authed(
-                EXPLORE + "/deeplink?refId=%s&refIdType=deeplinkId&action=browse" % urllib.parse.quote(ref_id)
-            )
-            page_id = _browse_page((link.get("data") or {}).get("deeplink") or {})
+            page_id = self._cache.deeplink(profile, ref_id)
             if not page_id:
-                _fail("catalog_deeplink", api_message="Disney+ did not return a page for that link.")
+                link = self._authed(
+                    EXPLORE + "/deeplink?refId=%s&refIdType=deeplinkId&action=browse" % urllib.parse.quote(ref_id)
+                )
+                page_id = _browse_page((link.get("data") or {}).get("deeplink") or {})
+                if not page_id:
+                    _fail("catalog_deeplink", api_message="Disney+ did not return a page for that link.")
+                self._cache.remember_deeplink(profile, ref_id, page_id)
             kind, ref_id, offset = "page", page_id, 0
+        key = (profile, kind, ref_id, offset)
+        cached = self._cache.get(key)
+        if cached is not None:
+            return cached
         if kind == "page":
             data = self._authed(_page_url(ref_id))
             body = (data.get("data") or {}).get("page") or {}
@@ -816,7 +1015,9 @@ class Client(object):
             if item_count <= 0:
                 _fail("catalog_browse", api_message="Disney declared another page without items.")
             nxt = {"kind": kind, "ref": ref_id, "offset": offset + item_count}
-        return {"rows": rows, "next": nxt}
+        result = {"rows": rows, "next": nxt}
+        self._cache.put(key, result)
+        return result
 
     def collect_set(self, set_id, pages=25):
         """Follow pagination.hasMore the way Smooth-Dis walks a studio set, up to 25 pages."""
@@ -974,7 +1175,7 @@ class Client(object):
                 "catalog_hulu_studios",
                 api_message="Hulu did not return its studios collection." if not studios else "Hulu returned more than one studios collection.",
             )
-        return self.collect_set(studios[0]["set_id"])
+        return self.catalog_page("set", studios[0]["set_id"])["rows"]
 
     def espn_titles(self):
         target = self._named_target("ESPN")
@@ -1033,11 +1234,13 @@ class Client(object):
             "User-Agent": USER_AGENT,
         }
         try:
-            return self.transport("https://disney.api.edge.bamgrid.com/envelope", [event], headers)
+            result = self.transport("https://disney.api.edge.bamgrid.com/envelope", [event], headers)
         except DisneyError:
             raise
         except Exception as error:
             _fail("watchlist_update", api_message=redact_text(str(error))[:180])
+        self._cache.invalidate(profile_id, "watchlist")
+        return result
 
     def playback(self, resource_id):
         self.ensure_profile()
@@ -1104,6 +1307,7 @@ class Client(object):
             history.insert(0, {key: row.get(key) for key in ("title", "resource_id", "page_id", "art", "poster")})
             store["history"][profile_id] = history[:40]
         self._write_progress_store(store)
+        self._cache.invalidate(profile_id, "home")
 
     def report_progress(self, media_id, fguid, position_ms):
         """POST Smooth-Dis's stream-sample to /telemetry. 404 and 410 keep the local position."""
@@ -1400,10 +1604,12 @@ def _media_kind(node):
 def _logo(node):
     visuals = node.get("visuals") if isinstance(node.get("visuals"), dict) else {}
     artwork = visuals.get("artwork") if isinstance(visuals.get("artwork"), dict) else {}
-    for key in ("title_treatment", "logo", "watermark"):
-        found = _first_https(artwork.get(key))
-        if found:
-            return found
+    standard = artwork.get("standard") if isinstance(artwork.get("standard"), dict) else {}
+    for source in (standard, artwork):
+        for key in ("title_treatment", "logo", "watermark"):
+            found = _first_https(source.get(key))
+            if found:
+                return _size_art(found, 500, "png")
     return ""
 
 
@@ -1594,23 +1800,37 @@ def _plot(node):
     return _text((node.get("visuals") or {}).get("description") or {}, "full", "medium", "brief")
 
 
+def _size_art(url, width, fmt):
+    """Right-size Disney ripcut URLs. Leave any other host untouched."""
+    if not isinstance(url, str) or not url.startswith("https://"):
+        return url or ""
+    parts = urllib.parse.urlsplit(url)
+    host = (parts.hostname or "").lower()
+    if "ripcut" not in host and "bamgrid" not in host and "disney-plus.net" not in host and "/scale" not in parts.path:
+        return url
+    query = urllib.parse.parse_qsl(parts.query, keep_blank_values=True)
+    kept = [(key, value) for key, value in query if key.lower() not in ("width", "format")]
+    kept.append(("width", str(width)))
+    kept.append(("format", fmt))
+    return urllib.parse.urlunsplit((parts.scheme, parts.netloc, parts.path, urllib.parse.urlencode(kept), ""))
+
+
 def _artwork(node):
     """Hero, then the poster/tile, then any other https image. Never a blank orb."""
     hero, poster = _android_art(node)
-    if hero:
-        return hero
-    if poster:
-        return poster
-    urls = _art_urls(node)
-    return urls[0] if urls else ""
+    chosen = hero or poster
+    if not chosen:
+        urls = _art_urls(node)
+        chosen = urls[0] if urls else ""
+    return _size_art(chosen, 900, "jpeg")
 
 
 def _poster(node):
     _hero, poster = _android_art(node)
-    if poster:
-        return poster
-    urls = _art_urls(node)
-    return urls[1] if len(urls) > 1 else (urls[0] if urls else "")
+    if not poster:
+        urls = _art_urls(node)
+        poster = urls[1] if len(urls) > 1 else (urls[0] if urls else "")
+    return _size_art(poster, 400, "jpeg")
 
 
 def _android_art(node):
