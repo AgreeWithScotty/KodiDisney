@@ -2,6 +2,8 @@
 """Kodi screens for Smooth Disney+."""
 
 import os
+import threading
+import time
 import urllib.parse
 
 import xbmc
@@ -146,11 +148,49 @@ def _playback_item(plan):
     return item
 
 
-def play_now(client, resource_id):
+def play_now(client, resource_id, row=None):
     if not resource_id or not _widevine_ready():
         return
     plan = client.playback(resource_id)
     xbmc.Player().play(plan["manifest"], _playback_item(plan))
+    _watch_progress(client, plan, row)
+
+
+def _watch_progress(client, plan, row):
+    """Sample playback like Smooth-Dis: local position always, telemetry every 30s and on stop."""
+
+    def run():
+        player = xbmc.Player()
+        started = time.time()
+        while not player.isPlaying() and time.time() - started < 20:
+            xbmc.sleep(250)
+        position = 0
+        duration = 0
+        last_sent = 0
+        while player.isPlaying():
+            try:
+                position = int(player.getTime() * 1000)
+                duration = int(player.getTotalTime() * 1000)
+            except RuntimeError:
+                xbmc.sleep(500)
+                continue
+            client.remember_progress(plan.get("resource_id"), position, duration, False, row)
+            if time.time() - last_sent >= 30:
+                _send_progress(client, plan, position)
+                last_sent = time.time()
+            xbmc.sleep(1000)
+        if duration > 0:
+            client.remember_progress(plan.get("resource_id"), position, duration, True, row)
+        _send_progress(client, plan, position)
+
+    threading.Thread(target=run, daemon=True).start()
+
+
+def _send_progress(client, plan, position):
+    try:
+        client.report_progress(plan.get("media_id") or "", plan.get("fguid") or "", position)
+    except DisneyError:
+        return
 
 
 def _play(handle, client, resource_id):

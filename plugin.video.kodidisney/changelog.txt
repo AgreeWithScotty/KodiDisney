@@ -1,3 +1,10 @@
+0.2.9
+- The home rail is a scrolling list, so a full Disney row is not cut off at six titles.
+- Genres combine the movies and series collections that share a name.
+- Studio and season sets follow Disney's hasMore flag past the first 40 items.
+- Continue Watching falls back to plays saved on this device when Disney cannot be reached.
+- Playback reports stream position to Disney telemetry and keeps that position locally.
+
 0.2.8
 - Open Hulu, ESPN, Watchlist, Continue Watching, and Disney+ brands with the same Disney browse calls the Android app uses.
 - Open a series into its seasons and a season into its episodes.

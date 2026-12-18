@@ -620,11 +620,16 @@ class Client(object):
         found = titles(body)
         return found or rails(body)
 
-    def browse_ref(self, kind, ref_id):
+    def browse_ref(self, kind, ref_id, offset=0):
         """Open a page, set, season, or deeplink the way DisneyAuth.browse does."""
+        return self.catalog_page(kind, ref_id, offset)["rows"]
+
+    def catalog_page(self, kind, ref_id, offset=0):
+        """One provider page, plus the next offset when pagination.hasMore is true."""
         self.ensure_profile()
         kind = kind or ""
         ref_id = ref_id or ""
+        offset = int(offset or 0)
         if kind == "deeplink":
             link = self._authed(
                 EXPLORE + "/deeplink?refId=%s&refIdType=deeplinkId&action=browse" % urllib.parse.quote(ref_id)
@@ -632,32 +637,141 @@ class Client(object):
             page_id = _browse_page((link.get("data") or {}).get("deeplink") or {})
             if not page_id:
                 _fail("catalog_deeplink", api_message="Disney+ did not return a page for that link.")
-            kind, ref_id = "page", page_id
+            kind, ref_id, offset = "page", page_id, 0
         if kind == "page":
             data = self._authed(_page_url(ref_id))
             body = (data.get("data") or {}).get("page") or {}
         elif kind == "set":
-            data = self._authed(EXPLORE + "/set/%s?limit=40&offset=0" % urllib.parse.quote(ref_id, safe=""))
+            data = self._authed(
+                EXPLORE + "/set/%s?limit=40&offset=%s" % (urllib.parse.quote(ref_id, safe=""), offset)
+            )
             body = (data.get("data") or {}).get("set") or {}
         elif kind == "season":
-            data = self._authed(EXPLORE + "/season/%s?limit=40&offset=0" % urllib.parse.quote(ref_id, safe=""))
+            data = self._authed(
+                EXPLORE + "/season/%s?limit=40&offset=%s" % (urllib.parse.quote(ref_id, safe=""), offset)
+            )
             body = (data.get("data") or {}).get("season") or (data.get("data") or {})
         else:
             _fail("catalog_browse", api_message="That catalog link is not a Disney page.")
         seasons = _season_rows(body)
-        if seasons:
-            return seasons
-        found = titles(body)
-        if found:
-            return found
-        return rails(body)
+        rows = seasons or titles(body) or rails(body)
+        paging = body.get("pagination") if isinstance(body.get("pagination"), dict) else {}
+        item_count = len(body.get("items")) if isinstance(body.get("items"), list) else 0
+        nxt = None
+        if kind in ("set", "season") and isinstance(paging.get("hasMore"), bool) and paging.get("hasMore"):
+            if item_count <= 0:
+                _fail("catalog_browse", api_message="Disney declared another page without items.")
+            nxt = {"kind": kind, "ref": ref_id, "offset": offset + item_count}
+        return {"rows": rows, "next": nxt}
+
+    def collect_set(self, set_id, pages=25):
+        """Follow pagination.hasMore the way Smooth-Dis walks a studio set, up to 25 pages."""
+        offset = 0
+        rows = []
+        seen = set()
+        for _ in range(pages):
+            page = self.catalog_page("set", set_id, offset)
+            for row in page["rows"]:
+                key = row.get("resource_id") or row.get("page_id") or row.get("set_id") or row.get("title")
+                if key not in seen:
+                    seen.add(key)
+                    rows.append(row)
+            nxt = page["next"]
+            if not nxt or nxt.get("offset") == offset:
+                break
+            offset = nxt["offset"]
+        return rows
+
+    def browse_feed(self, sources, limit=40):
+        """Merge movie and series collections until LIMIT titles, keeping a cursor for the rest."""
+        pending = [dict(source) for source in sources or []]
+        visited = set()
+        rows = []
+        seen = set()
+        while pending and len(rows) < limit:
+            source = pending.pop(0)
+            fingerprint = "%s:%s:%s" % (source.get("kind"), source.get("ref"), int(source.get("offset") or 0))
+            if fingerprint in visited:
+                continue
+            visited.add(fingerprint)
+            if len(visited) > 2000 or len(pending) > 1000:
+                _fail("catalog_feed", api_message="That genre feed is larger than Disney allows.")
+            page = self.catalog_page(source.get("kind"), source.get("ref"), source.get("offset") or 0)
+            for row in page["rows"]:
+                if row.get("set_id") and not row.get("resource_id"):
+                    pending.append({"kind": "set", "ref": row["set_id"], "offset": 0})
+                    continue
+                key = row.get("resource_id") or row.get("page_id") or row.get("title")
+                if key not in seen:
+                    seen.add(key)
+                    rows.append(row)
+                    if len(rows) >= limit:
+                        break
+            if page["next"]:
+                pending.append(page["next"])
+        return {"rows": rows, "next": {"feed": pending} if pending else None}
+
+    def genre_rows(self):
+        """One row per genre, combining the movies and series collections that share its name."""
+        buckets = {}
+        order = []
+        for ref in ("movies", "series"):
+            for row in self.browse_ref("deeplink", ref):
+                kind, ident = _row_target(row)
+                if not kind or not ident:
+                    continue
+                key = _category_key(row.get("title") or "")
+                if not key or key == "genres":
+                    continue
+                bucket = buckets.setdefault(key, {"title": row.get("title") or key, "sources": []})
+                if key not in order:
+                    order.append(key)
+                source = {"kind": kind, "ref": ident, "offset": 0}
+                if source not in bucket["sources"]:
+                    bucket["sources"].append(source)
+        rows = []
+        for key in order:
+            bucket = buckets[key]
+            sources = bucket["sources"]
+            if len(sources) == 1:
+                row = {"title": bucket["title"]}
+                row[{"set": "set_id", "page": "page_id", "deeplink": "deeplink_id", "season": "season_id"}[sources[0]["kind"]]] = sources[0]["ref"]
+            else:
+                row = {"title": bucket["title"], "feed": sources}
+            rows.append(row)
+        return rows
 
     def continue_watching(self):
-        """The Continue Watching set returned on the home page, then that set's titles."""
-        matches = [row for row in self.home_rails() if (row.get("title") or "").strip().lower() == "continue watching"]
-        if not matches:
-            return []
-        return self.browse_ref("set", matches[0]["set_id"])
+        """Provider Continue Watching, or this device's unfinished plays when Disney cannot be reached."""
+        return self.continue_page()["rows"]
+
+    def continue_page(self):
+        try:
+            matches = [row for row in self.home_rails() if (row.get("title") or "").strip().lower() == "continue watching"]
+            if not matches:
+                return {"rows": self._merge_continue([]), "next": None}
+            page = self.catalog_page("set", matches[0]["set_id"])
+            page["rows"] = self._merge_continue(page["rows"])
+            return page
+        except DisneyError:
+            return {"rows": self.local_continue(), "next": None}
+
+    def local_continue(self):
+        session = self.load_session() or {}
+        profile_id = session.get("profileId") or ""
+        store = self._progress_store()
+        history = (store.get("history") or {}).get(profile_id) or []
+        positions = (store.get("positions") or {}).get(profile_id) or {}
+        rows = []
+        for item in history:
+            if not isinstance(item, dict):
+                continue
+            state = positions.get(item.get("resource_id") or "")
+            if not isinstance(state, dict):
+                continue
+            if int(state.get("position") or 0) > 0 and not state.get("completed"):
+                rows.append(dict(item))
+        return rows
 
     def watchlist_titles(self):
         rows = self.browse_ref("deeplink", "watchlist")
@@ -706,7 +820,7 @@ class Client(object):
                 "catalog_hulu_studios",
                 api_message="Hulu did not return its studios collection." if not studios else "Hulu returned more than one studios collection.",
             )
-        return self.browse_ref("set", studios[0]["set_id"])
+        return self.collect_set(studios[0]["set_id"])
 
     def espn_titles(self):
         target = self._named_target("ESPN")
@@ -794,7 +908,92 @@ class Client(object):
             _fail("playback")
         if not manifest.startswith("https://"):
             _fail("playback")
-        return {"manifest": manifest, "license": LICENSE_URL, "access": self.access_token()}
+        telemetry = ((data.get("tracking") or {}).get("telemetry") or {}) if isinstance(data.get("tracking"), dict) else {}
+        return {
+            "manifest": manifest,
+            "license": LICENSE_URL,
+            "access": self.access_token(),
+            "media_id": telemetry.get("mediaId") or "",
+            "fguid": telemetry.get("fguid") or "",
+            "resource_id": resource_id,
+        }
+
+    def remember_progress(self, resource_id, position_ms, duration_ms, ended=False, row=None):
+        """Keep a position on this device. Completed means ended or inside the last 15 seconds."""
+        session = self.load_session() or {}
+        profile_id = session.get("profileId") or ""
+        if not profile_id or not resource_id or position_ms < 0 or duration_ms <= 0:
+            return
+        completed = bool(ended) or position_ms >= duration_ms - min(15000, duration_ms / 100)
+        store = self._progress_store()
+        positions = store.setdefault("positions", {}).setdefault(profile_id, {})
+        positions[resource_id] = {
+            "position": int(min(position_ms, duration_ms)),
+            "duration": int(duration_ms),
+            "updated": int(time.time() * 1000),
+            "completed": completed,
+        }
+        if isinstance(row, dict) and row.get("title"):
+            history = store.setdefault("history", {}).setdefault(profile_id, [])
+            history = [item for item in history if item.get("resource_id") != resource_id]
+            history.insert(0, {key: row.get(key) for key in ("title", "resource_id", "page_id", "art", "poster")})
+            store["history"][profile_id] = history[:40]
+        self._write_progress_store(store)
+
+    def report_progress(self, media_id, fguid, position_ms):
+        """POST Smooth-Dis's stream-sample to /telemetry. 404 and 410 keep the local position."""
+        if not media_id or not fguid:
+            return False
+        sample = {
+            "server": {"fguid": fguid, "mediaId": media_id},
+            "client": {
+                "event": "urn:bamtech:api:stream-sample",
+                "timestamp": str(int(time.time() * 1000)),
+                "play_head": max(0, int(position_ms / 1000)),
+            },
+        }
+        headers = {
+            "Authorization": "Bearer " + self.access_token(),
+            "Content-Type": 'application/json; event="urn:bamtech:api:batch"; version=1',
+            "User-Agent": USER_AGENT,
+            "X-Application-Version": PROVIDER_VERSION,
+            "Accept": "*/*",
+            "x-bamtech-event-transport-timestamp": str(int(time.time() * 1000)),
+        }
+        try:
+            self.transport("https://disney.api.edge.bamgrid.com/telemetry", [sample], headers)
+        except DisneyError as error:
+            if error.status in (404, 410):
+                return False
+            raise
+        return True
+
+    def _merge_continue(self, remote):
+        local = self.local_continue()
+        seen = {row.get("resource_id") for row in local if row.get("resource_id")}
+        rows = list(local)
+        for row in remote or []:
+            if row.get("resource_id") in seen:
+                continue
+            rows.append(row)
+        return rows
+
+    def _progress_path(self):
+        return self.profile / "progress.json"
+
+    def _progress_store(self):
+        path = self._progress_path()
+        if not path.is_file():
+            return {}
+        try:
+            data = json.loads(path.read_text(encoding="utf-8"))
+        except ValueError:
+            return {}
+        return data if isinstance(data, dict) else {}
+
+    def _write_progress_store(self, store):
+        self.profile.mkdir(parents=True, exist_ok=True)
+        self._progress_path().write_text(json.dumps(store), encoding="utf-8")
 
 
 def license_key(plan):
@@ -807,6 +1006,13 @@ def license_key(plan):
         ]
     )
     return "%s|%s|R{SSM}|" % (plan["license"], headers)
+
+
+def _category_key(label):
+    key = " ".join((label or "").strip().lower().split())
+    if key in ("action/adventure", "action & adventure", "action and adventure"):
+        return "action/adventure"
+    return key
 
 
 def _token_fresh(token):

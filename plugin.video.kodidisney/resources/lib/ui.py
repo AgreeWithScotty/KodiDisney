@@ -35,7 +35,7 @@ VIEWS = {
     "search": 400,
     "brands": 500,
 }
-FOCUS = {"signin": 102, "menu": 111, "home": 205, "details": 306, "search": 410, "brands": 510}
+FOCUS = {"signin": 102, "menu": 111, "home": 700, "details": 306, "search": 410, "brands": 510}
 
 
 def _modal_busy():
@@ -98,6 +98,7 @@ class SmoothWindow(xbmcgui.WindowXML):
         self.exit_armed = False
         self.hero = None
         self.results = []
+        self.page_next = None
         self.origin = "menu"
         self._paint_seq = 0
         self.opened = False
@@ -151,16 +152,21 @@ class SmoothWindow(xbmcgui.WindowXML):
             self._save_watchlist()
         elif control_id in HOME_BUTTONS or control_id in SEARCH_BUTTONS:
             self._open_result(_button_index(control_id))
-        elif control_id in BRANDS:
-            index = BRANDS.index(control_id)
-            if index < len(self.brand_rows):
-                self._activate(self.brand_rows[index])
+        elif control_id == 700:
+            listing = self.getControl(700)
+            index = listing.getSelectedPosition()
+            if 0 <= index < len(self.results):
+                self._activate(self.results[index])
 
     def onAction(self, action):
         action_id = action.getId()
         if action_id in (9, 10, 92):
             self._back()
             return
+        if self.view == "home" and action_id in (3, 4):
+            self._sync_focused_row()
+            if action_id == 4:
+                self._maybe_more()
         if self.view == "menu":
             focus = self.getFocusId()
             if focus in dict(MENU):
@@ -180,7 +186,10 @@ class SmoothWindow(xbmcgui.WindowXML):
         self.view = name
         self.setProperty("SmoothView", name)
         try:
-            self.setFocusId(FOCUS[name])
+            focus = FOCUS[name]
+            if name == "home" and self.getControl(700).size() <= 0:
+                focus = FOCUS["menu"]
+            self.setFocusId(focus)
         except RuntimeError:
             pass
         self._layout(name)
@@ -283,28 +292,25 @@ class SmoothWindow(xbmcgui.WindowXML):
 
     def _open_home(self):
         if self.showcase:
-            items = self._mock
-        else:
-            try:
-                items = _home_titles(self.client)
-            except DisneyError as error:
-                _surface(error)
-                self._note("Disney+ did not return a rail.")
-                return
-        if not items:
-            self._note("Disney+ did not return a rail.")
-            _surface(DisneyError("home", api_message="Disney+ did not return a rail."))
+            self._open_rows(self._mock)
             return
-        self._apply_hero(items[0])
-        self._fill_home(items[1:7] or items[:6])
-        self.origin = "menu"
-        self._show("home")
+        try:
+            rails = self.client.home_rails()
+            if not rails:
+                raise DisneyError("home", api_message="Disney+ did not return a rail.")
+            page = self.client.catalog_page("set", rails[0]["set_id"])
+        except DisneyError as error:
+            _surface(error)
+            return
+        self._open_rows(page["rows"], page["next"])
 
     def _open_named(self, label):
         try:
             if label == "Continue Watching":
-                rows = self.client.continue_watching()
-            elif label == "Watchlist":
+                page = self.client.continue_page()
+                self._open_rows(page["rows"], page["next"])
+                return
+            if label == "Watchlist":
                 rows = self.client.watchlist_titles()
             elif label == "Hulu":
                 rows = self.client.hulu_studios()
@@ -319,35 +325,75 @@ class SmoothWindow(xbmcgui.WindowXML):
 
     def _open_brands(self):
         try:
-            rows = self.client.brand_rows()
+            rows = list(self.client.brand_rows()) + list(self.client.genre_rows())
         except DisneyError as error:
             _surface(error)
             return
-        self.brand_rows = list(rows)[: len(BRANDS)]
-        for index, control_id in enumerate(BRANDS):
-            item = self.brand_rows[index] if index < len(self.brand_rows) else None
-            self.getControl(control_id).setLabel(item["title"] if item else "")
-            self.getControl(control_id).setVisible(bool(item))
-        self._show("brands")
+        self._open_rows(rows)
 
-    def _open_rows(self, rows):
+    def _open_rows(self, rows, nxt=None):
         rows = [row for row in rows or [] if row.get("title")]
         if not rows:
             _surface(DisneyError("home", api_message="Disney+ did not return any titles."))
             return
-        self.results = list(rows)[:6]
+        self.results = list(rows)
+        self.page_next = nxt
         self._apply_hero(self.results[0])
-        self._fill_home(self.results[1:] or self.results[:6])
+        self._fill_rail(self.results)
         self.origin = "menu"
         self._show("home")
 
+    def _fill_rail(self, rows):
+        listing = self.getControl(700)
+        listing.reset()
+        for row in rows:
+            listing.addItem(_rail_item(row))
+        for control_id in list(HOME_ART) + list(HOME_BUTTONS):
+            self._hide(control_id)
+
+    def _sync_focused_row(self):
+        if not self.results:
+            return
+        listing = self.getControl(700)
+        index = listing.getSelectedPosition()
+        if 0 <= index < len(self.results):
+            self._apply_hero(self.results[index])
+
+    def _maybe_more(self):
+        nxt = self.page_next
+        if not nxt or not self.results:
+            return
+        listing = self.getControl(700)
+        # Smooth-Dis prefetches when the focused row is within 80 of the end.
+        if listing.getSelectedPosition() + 80 < listing.size():
+            return
+        try:
+            if nxt.get("feed") is not None:
+                page = self.client.browse_feed(nxt["feed"])
+            else:
+                page = self.client.catalog_page(nxt["kind"], nxt["ref"], nxt.get("offset") or 0)
+        except DisneyError as error:
+            _surface(error)
+            self.page_next = None
+            return
+        self.page_next = page["next"]
+        self.results.extend(page["rows"])
+        for row in page["rows"]:
+            listing.addItem(_rail_item(row))
+
     def _activate(self, item):
         try:
+            if item.get("feed"):
+                page = self.client.browse_feed(item["feed"])
+                self._open_rows(page["rows"], page["next"])
+                return
             if item.get("season_id"):
-                self._open_rows(self.client.browse_ref("season", item["season_id"]))
+                page = self.client.catalog_page("season", item["season_id"])
+                self._open_rows(page["rows"], page["next"])
                 return
             if item.get("set_id") and not item.get("resource_id"):
-                self._open_rows(self.client.browse_ref("set", item["set_id"]))
+                page = self.client.catalog_page("set", item["set_id"])
+                self._open_rows(page["rows"], page["next"])
                 return
             if item.get("deeplink_id") and not item.get("resource_id"):
                 self._open_rows(self.client.browse_ref("deeplink", item["deeplink_id"]))
@@ -395,8 +441,7 @@ class SmoothWindow(xbmcgui.WindowXML):
         if not text and not self.showcase:
             text = xbmcgui.Dialog().input("Search Disney+")
         if self.showcase:
-            self._fill_search(self._mock)
-            self._show("search")
+            self._open_rows(self._mock)
             return
         if not text:
             return
@@ -405,8 +450,7 @@ class SmoothWindow(xbmcgui.WindowXML):
         except DisneyError as error:
             _surface(error)
             return
-        self._fill_search(items or [])
-        self._show("search")
+        self._open_rows(items or [])
 
     def _play_trailer(self):
         if self.showcase or not self.hero:
@@ -519,7 +563,7 @@ class SmoothWindow(xbmcgui.WindowXML):
         if not resource:
             self._note("This title has no play action.")
             return
-        play_now(self.client, resource)
+        play_now(self.client, resource, self.hero)
 
     def _move_mark(self, mark_id, button_id):
         button = self.getControl(button_id)
@@ -537,7 +581,7 @@ class SmoothWindow(xbmcgui.WindowXML):
         for view, name in (("menu", "main-menu"), ("home", "home"), ("details", "details"), ("search", "search")):
             if view == "home":
                 self._apply_hero(self._mock[0], art=_mock_art("hero"))
-                self._fill_home(self._mock[1:])
+                self._fill_rail(self._mock)
             if view == "details":
                 self._apply_hero(self._mock[0], art=_mock_art("hero"))
             self._show(view)
@@ -547,7 +591,7 @@ class SmoothWindow(xbmcgui.WindowXML):
         continued = dict(self._mock[0])
         continued["progress"] = 42
         self._apply_hero(continued, art=_mock_art("hero"))
-        self._fill_home(self._mock[1:])
+        self._fill_rail(self._mock)
         self._show("home")
         self.getControl(205).setVisible(True)
         self._place(205, 1606, 862, 288, 72)
@@ -722,6 +766,14 @@ def _synopsis_block(text):
     line_h = 42
     content_h = line_h if not lines else len(lines) * line_h + 8
     return "\n".join(lines), min(256, max(line_h, content_h))
+
+
+def _rail_item(row):
+    item = xbmcgui.ListItem(label=row.get("title") or "")
+    art = row.get("poster") or row.get("art") or ""
+    if art:
+        item.setArt({"thumb": art, "icon": art})
+    return item
 
 
 def _home_titles(client):

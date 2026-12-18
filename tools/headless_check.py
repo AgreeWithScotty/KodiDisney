@@ -329,6 +329,7 @@ def main():
     refused_window_returns(profile)
     artwork_and_avatar_follow_android()
     former_stubs_call_disney()
+    smooth_dis_gaps()
 
 
 def otp_redeem_shape():
@@ -1003,6 +1004,158 @@ def former_stubs_call_disney():
         raise SystemExit("watchlist was not posted")
     print("== former stubs ==")
     print(" continue", continued[0]["title"], "watchlist", saved[0]["title"], "hulu", hulu[0]["title"])
+
+
+def smooth_dis_gaps():
+    """Genre feeds, pagination past 40, offline continue watching, and telemetry."""
+    import tempfile
+
+    from resources.lib.disney import Client, DisneyError
+
+    pages = {"calls": []}
+
+    def paged(url, payload, headers):
+        pages["calls"].append(url)
+        if "offset=0" in url:
+            items = [
+                {
+                    "type": "view",
+                    "visuals": {"title": "Item %s" % index},
+                    "actions": [{"type": "playback", "resourceId": "r%s" % index}],
+                }
+                for index in range(40)
+            ]
+            return {"data": {"set": {"items": items, "pagination": {"hasMore": True}}}}
+        if "offset=40" in url:
+            return {
+                "data": {
+                    "set": {
+                        "items": [
+                            {
+                                "type": "view",
+                                "visuals": {"title": "Item 40"},
+                                "actions": [{"type": "playback", "resourceId": "r40"}],
+                            }
+                        ],
+                        "pagination": {"hasMore": False},
+                    }
+                }
+            }
+        raise DisneyError("network", api_message="unexpected %s" % url)
+
+    folder = tempfile.mkdtemp(prefix="kodidisney-page-")
+    client = Client(folder, transport=paged)
+    client.save_session("test-access-token", "test-refresh-token", "prof-1")
+    collected = client.collect_set("studio-set")
+    if len(collected) != 41 or collected[-1]["title"] != "Item 40":
+        raise SystemExit("pagination %s" % len(collected))
+    if not any("offset=40" in url for url in pages["calls"]):
+        raise SystemExit("second page was not requested")
+
+    def genres(url, payload, headers):
+        if "refId=movies" in url:
+            return {"data": {"deeplink": {"actions": [{"type": "browse", "pageId": "movies-page"}]}}}
+        if "refId=series" in url:
+            return {"data": {"deeplink": {"actions": [{"type": "browse", "pageId": "series-page"}]}}}
+        if "movies-page" in url:
+            return {
+                "data": {
+                    "page": {
+                        "containers": [
+                            {"type": "set", "id": "comedy-movies", "visuals": {"title": "Comedy"}},
+                            {"type": "set", "id": "action-movies", "visuals": {"title": "Action"}},
+                        ]
+                    }
+                }
+            }
+        if "series-page" in url:
+            return {
+                "data": {
+                    "page": {
+                        "containers": [
+                            {"type": "set", "id": "comedy-series", "visuals": {"title": "Comedy"}},
+                        ]
+                    }
+                }
+            }
+        if "comedy-movies" in url:
+            return {
+                "data": {
+                    "set": {
+                        "items": [
+                            {
+                                "type": "view",
+                                "visuals": {"title": "Movie Laugh"},
+                                "actions": [{"type": "playback", "resourceId": "m1"}],
+                            }
+                        ]
+                    }
+                }
+            }
+        if "comedy-series" in url:
+            return {
+                "data": {
+                    "set": {
+                        "items": [
+                            {
+                                "type": "view",
+                                "visuals": {"title": "Series Laugh"},
+                                "actions": [{"type": "playback", "resourceId": "s1"}],
+                            }
+                        ]
+                    }
+                }
+            }
+        raise DisneyError("network", api_message=url)
+
+    genre_client = Client(tempfile.mkdtemp(prefix="kodidisney-genre-"), transport=genres)
+    genre_client.save_session("test-access-token", "test-refresh-token", "prof-1")
+    genres_rows = genre_client.genre_rows()
+    comedy = [row for row in genres_rows if row["title"] == "Comedy"]
+    if len(comedy) != 1 or len(comedy[0].get("feed") or []) != 2:
+        raise SystemExit("genre rows %s" % genres_rows)
+    fed = genre_client.browse_feed(comedy[0]["feed"])
+    titles = sorted(row["title"] for row in fed["rows"])
+    if titles != ["Movie Laugh", "Series Laugh"]:
+        raise SystemExit("feed %s" % titles)
+
+    offline = Client(tempfile.mkdtemp(prefix="kodidisney-offline-"), transport=paged)
+    offline.save_session("test-access-token", "test-refresh-token", "prof-9")
+    offline.remember_progress("local-1", 5000, 100000, False, {"title": "On this TV", "resource_id": "local-1"})
+
+    def down(url, payload, headers):
+        raise DisneyError("network", api_message="offline")
+
+    offline.transport = down
+    local_rows = offline.continue_watching()
+    if [row["title"] for row in local_rows] != ["On this TV"]:
+        raise SystemExit("offline continue %s" % local_rows)
+
+    posted = []
+
+    def telemetry(url, payload, headers):
+        posted.append((url, payload, headers.get("Content-Type"), headers.get("X-Application-Version")))
+        return {}
+
+    reporter = Client(tempfile.mkdtemp(prefix="kodidisney-telemetry-"), transport=telemetry)
+    reporter.save_session("test-access-token", "test-refresh-token", "prof-1")
+    if reporter.report_progress("", "fg", 1000):
+        raise SystemExit("empty media id should not post")
+    if not reporter.report_progress("media-1", "fguid-1", 15000):
+        raise SystemExit("telemetry was not accepted")
+    url, payload, content_type, version = posted[0]
+    if not url.endswith("/telemetry"):
+        raise SystemExit(url)
+    if payload[0]["server"] != {"fguid": "fguid-1", "mediaId": "media-1"}:
+        raise SystemExit(payload)
+    if payload[0]["client"]["play_head"] != 15:
+        raise SystemExit(payload[0]["client"])
+    if content_type != 'application/json; event="urn:bamtech:api:batch"; version=1':
+        raise SystemExit(content_type)
+    if version != "26.6.0+rc5-2026.04.21.0":
+        raise SystemExit(version)
+    print("== smooth-dis gaps ==")
+    print(" pages", len(collected), "genres", titles, "offline", local_rows[0]["title"])
 
 
 if __name__ == "__main__":

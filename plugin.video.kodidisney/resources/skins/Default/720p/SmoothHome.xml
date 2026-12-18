@@ -268,6 +268,56 @@
       <width>1920</width>
       <height>1080</height>
       <visible>String.IsEqual(Window.Property(SmoothView),home)</visible>
+      <control type="panel" id="700">
+        <left>66</left>
+        <top>130</top>
+        <width>300</width>
+        <height>840</height>
+        <orientation>vertical</orientation>
+        <scrolltime>200</scrolltime>
+        <onleft>700</onleft>
+        <onright>700</onright>
+        <itemlayout width="284" height="280">
+          <control type="image">
+            <left>0</left>
+            <top>0</top>
+            <width>268</width>
+            <height>210</height>
+            <aspectratio>keep</aspectratio>
+            <texture>$INFO[ListItem.Art(thumb)]</texture>
+          </control>
+          <control type="label">
+            <left>0</left>
+            <top>214</top>
+            <width>268</width>
+            <height>56</height>
+            <font>font12</font>
+            <textcolor>FFF2EDE2</textcolor>
+            <align>center</align>
+            <label>$INFO[ListItem.Label]</label>
+          </control>
+        </itemlayout>
+        <focusedlayout width="284" height="280">
+          <control type="image">
+            <left>0</left>
+            <top>0</top>
+            <width>268</width>
+            <height>210</height>
+            <aspectratio>keep</aspectratio>
+            <texture>$INFO[ListItem.Art(thumb)]</texture>
+          </control>
+          <control type="label">
+            <left>0</left>
+            <top>214</top>
+            <width>268</width>
+            <height>56</height>
+            <font>font12</font>
+            <textcolor>FFF16059</textcolor>
+            <align>center</align>
+            <label>$INFO[ListItem.Label]</label>
+          </control>
+        </focusedlayout>
+      </control>
       <control type="image" id="221">
         <left>90</left>
         <top>150</top>
