@@ -948,6 +948,13 @@ class SmoothWindow(xbmcgui.WindowXML):
         self._snap(folder, "search")
         self._open_settings()
         self._snap(folder, "settings")
+        self.profile_rows = [{"id": "1", "name": "Scott"}, {"id": "2", "name": "Kids", "pin": False}]
+        listing = self.getControl(1110)
+        listing.reset()
+        listing.addItem(xbmcgui.ListItem(label="Scott  ·  active"))
+        listing.addItem(xbmcgui.ListItem(label="Kids"))
+        self._show("profiles")
+        self._snap(folder, "profiles")
         xbmc.executebuiltin("Quit")
 
     def _snap(self, folder, name):
