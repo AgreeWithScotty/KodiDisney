@@ -37,7 +37,7 @@
       </control>
       <control type="image" id="130">
         <left>480</left><top>108</top><width>860</width><height>860</height>
-        <aspectratio>scale</aspectratio><texture>placeholder.jpg</texture>
+        <aspectratio>keep</aspectratio><texture>placeholder.jpg</texture>
       </control>
       <control type="image" id="131">
         <left>480</left><top>108</top><width>860</width><height>860</height>
@@ -127,7 +127,7 @@
       </control>
       <control type="image" id="201">
         <left>560</left><top>40</top><width>1000</width><height>1000</height>
-        <aspectratio>scale</aspectratio><texture>placeholder.jpg</texture>
+        <aspectratio>keep</aspectratio><texture>placeholder.jpg</texture>
       </control>
       <control type="image" id="202">
         <left>560</left><top>40</top><width>1000</width><height>1000</height>
@@ -253,7 +253,7 @@
       </control>
       <control type="image" id="501">
         <left>576</left><top>40</top><width>768</width><height>768</height>
-        <aspectratio>scale</aspectratio><texture>placeholder.jpg</texture>
+        <aspectratio>keep</aspectratio><texture>placeholder.jpg</texture>
       </control>
       <control type="image" id="519">
         <left>940</left><top>940</top><width>72</width><height>4</height>
@@ -365,7 +365,7 @@
       </control>
       <control type="image" id="601">
         <left>576</left><top>40</top><width>768</width><height>768</height>
-        <aspectratio>scale</aspectratio><texture>placeholder.jpg</texture>
+        <aspectratio>keep</aspectratio><texture>placeholder.jpg</texture>
       </control>
       <control type="label" id="631">
         <left>630</left><top>932</top><width>660</width><height>40</height>
@@ -440,7 +440,7 @@
       </control>
       <control type="image" id="301">
         <left>36</left><top>140</top><width>840</width><height>840</height>
-        <aspectratio>scale</aspectratio><texture>placeholder.jpg</texture>
+        <aspectratio>keep</aspectratio><texture>placeholder.jpg</texture>
       </control>
       <control type="image" id="302">
         <left>36</left><top>140</top><width>840</width><height>840</height>
@@ -517,7 +517,7 @@
       </control>
       <control type="image" id="801">
         <left>80</left><top>134</top><width>840</width><height>840</height>
-        <aspectratio>scale</aspectratio><texture>placeholder.jpg</texture>
+        <aspectratio>keep</aspectratio><texture>placeholder.jpg</texture>
       </control>
       <control type="label" id="802">
         <left>960</left><top>140</top><width>876</width><height>120</height>
@@ -571,7 +571,7 @@
       </control>
       <control type="image" id="901">
         <left>808</left><top>20</top><width>304</width><height>304</height>
-        <aspectratio>scale</aspectratio><texture>placeholder.jpg</texture>
+        <aspectratio>keep</aspectratio><texture>placeholder.jpg</texture>
       </control>
       <control type="label" id="902">
         <left>320</left><top>328</top><width>1280</width><height>70</height>

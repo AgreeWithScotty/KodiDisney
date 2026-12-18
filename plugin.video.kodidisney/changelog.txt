@@ -1,3 +1,8 @@
+0.2.14
+- One Back, Stop, or Escape on the landing screen closes the add-on and returns to Kodi.
+- Disney requests retry a TLS handshake timeout, then connect with IPv4. A picture that times out does not raise or show an error.
+- Profile, title, detail, and arc circles keep a transparent margin so the disc is not clipped flat.
+
 0.2.13
 - The landing circle is only the profile avatar. The header uses the trimmed Smooth Disney+ wordmark.
 - The first Back on the menu says "Hit Back again to exit"; a second Back within 3 seconds closes the add-on.

@@ -11,7 +11,7 @@ import xbmcaddon
 import xbmcgui
 
 from resources.lib.arc import guide_slots, place, render_label, render_logo, render_mark_circle, studio_window
-from resources.lib.disney import DisneyError, keep_row, left_label, watch_label
+from resources.lib.disney import DisneyError, fetch_bytes, keep_row, left_label, watch_label
 from resources.lib.pillowcompat import composite, lanczos, text_bbox, text_width
 from resources.lib.plugin import _sign_in as sign_in
 from resources.lib.plugin import play_now
@@ -66,11 +66,24 @@ FOCUS = {
 }
 
 
-def exit_decision(armed, armed_at, now):
-    """First Back on the menu prompts. A second Back within 3 seconds closes."""
-    if armed and now - armed_at < 3:
+def exit_decision(view, action_id, button_code=0):
+    """The landing screen and sign-in close on the first Back, Stop, or Escape."""
+    if view not in ("menu", "signin"):
+        return "back"
+    try:
+        action_id = int(action_id)
+    except (TypeError, ValueError):
+        action_id = 0
+    # 9 parent, 10 previous menu (Escape on Kodi), 13 stop, 92 nav back.
+    if action_id in (9, 10, 13, 92):
         return "close"
-    return "prompt"
+    try:
+        code = int(button_code or 0)
+    except (TypeError, ValueError):
+        code = 0
+    if code in (27, 61467) or (code & 0xFFFF) == 0x1B:
+        return "close"
+    return "stay"
 
 
 def clamped_index(size, saved):
@@ -166,8 +179,12 @@ class SmoothWindow(xbmcgui.WindowXML):
         self._click_from_button = None
 
     def close(self):
+        """End doModal on this thread. A second close must not raise."""
         self.finished = True
-        xbmcgui.WindowXML.close(self)
+        try:
+            super(SmoothWindow, self).close()
+        except Exception:
+            pass
 
     def onInit(self):
         self.opened = True
@@ -265,6 +282,16 @@ class SmoothWindow(xbmcgui.WindowXML):
 
     def _handle_action(self, action):
         action_id = action.getId()
+        try:
+            button_code = action.getButtonCode()
+        except Exception:
+            button_code = 0
+        # Landing Back is handled before any other work so a later exception
+        # cannot leave the window open.
+        if exit_decision(self.view, action_id, button_code) == "close":
+            self.history = []
+            self.close()
+            return
         # 7 Select/Enter, 100 mouse click, 401 touch. Buttons with a null
         # texture sometimes move focus and never emit onClick.
         if action_id in (7, 100, 401):
@@ -279,7 +306,7 @@ class SmoothWindow(xbmcgui.WindowXML):
         if self.view in ("studios", "brands", "genres") and action_id in (1, 2):
             self._nudge_arc(-1 if action_id == 1 else 1)
             return
-        if action_id in (9, 10, 92):
+        if action_id in (9, 10, 13, 92):
             self._back()
             return
         if self.view == "home" and action_id in (3, 4):
@@ -290,7 +317,7 @@ class SmoothWindow(xbmcgui.WindowXML):
             focus = self.getFocusId()
             if focus in dict(MENU):
                 self._move_mark(119, focus)
-        if action_id not in (9, 10, 92):
+        if action_id not in (9, 10, 13, 92):
             self.exit_armed = False
 
     def _guard(self, fn):
@@ -312,24 +339,17 @@ class SmoothWindow(xbmcgui.WindowXML):
             )
 
     def _back(self):
+        if self.view in ("menu", "signin"):
+            self.history = []
+            self.close()
+            return
         if self.history:
-            self.exit_armed = False
             place = self.history.pop()
             if isinstance(place, str):
                 place = {"view": place}
             self._restore(place)
             return
-        if self.view not in ("menu", "signin"):
-            self.exit_armed = False
-            self._show("menu" if self.client and self.client.load_session() else "signin", remember=False)
-            return
-        now = time.time()
-        if exit_decision(self.exit_armed, getattr(self, "exit_at", 0), now) == "close":
-            self.close()
-            return
-        self.exit_armed = True
-        self.exit_at = now
-        self._note("Hit Back again to exit")
+        self._show("menu" if self.client and self.client.load_session() else "signin", remember=False)
 
     def _selected_index(self):
         control = {"home": 700, "search": 700, "continue": 700, "seasons": 820, "episodes": 910}.get(self.view)
@@ -529,10 +549,16 @@ class SmoothWindow(xbmcgui.WindowXML):
         except DisneyError as error:
             _surface(error, self)
             return
-        if image.startswith("https://"):
-            self.getControl(130).setImage(image, False)
-        else:
-            _surface(DisneyError("profile_avatar", api_message="Profile picture did not load."), self)
+        painted = ""
+        try:
+            painted = _circle(image) if image else ""
+        except Exception:
+            xbmc.log(traceback.format_exc(), getattr(xbmc, "LOGWARNING", 2))
+        if painted and os.path.isfile(painted):
+            try:
+                self.getControl(130).setImage(painted, False)
+            except RuntimeError:
+                pass
 
     def _open_home(self):
         if self.showcase:
@@ -1429,11 +1455,7 @@ def _local_image(src):
     if os.path.isfile(dest) and os.path.getsize(dest) > 32:
         return dest
     try:
-        import urllib.request
-
-        request = urllib.request.Request(src, headers={"User-Agent": "BAMSDK"})
-        with urllib.request.urlopen(request, timeout=8) as response:
-            data = response.read(8 * 1024 * 1024)
+        data = fetch_bytes(src, timeout=8)
         if not data:
             return ""
         with open(dest, "wb") as handle:
@@ -1441,6 +1463,23 @@ def _local_image(src):
     except Exception:
         return ""
     return dest if os.path.isfile(dest) else ""
+
+
+def _pad_circle(image, size):
+    """Inset the disc so anti-aliased edges never touch the PNG frame."""
+    from PIL import Image, ImageDraw
+
+    margin = max(24, int(size) // 28)
+    inner = max(8, int(size) - 2 * margin)
+    art = image.resize((inner, inner), lanczos(Image)).convert("RGBA")
+    big = inner * 4
+    mask = Image.new("L", (big, big), 0)
+    inset = 8
+    ImageDraw.Draw(mask).ellipse((inset, inset, big - 1 - inset, big - 1 - inset), fill=255)
+    art.putalpha(mask.resize((inner, inner), lanczos(Image)))
+    canvas = Image.new("RGBA", (int(size), int(size)), (0, 0, 0, 0))
+    composite(canvas, art, (margin, margin))
+    return canvas
 
 
 def _circle(src, title="", meta="", scrim=False):
@@ -1485,10 +1524,7 @@ def _circle(src, title="", meta="", scrim=False):
         draw = ImageDraw.Draw(image)
         _draw_slot(draw, title, font_path, int(69 * size / 500), int(326 * size / 500), int(362 * size / 500), int(86 * size / 500), int(34 * size / 500))
         _draw_slot(draw, meta, font_path, int(85 * size / 500), int(414 * size / 500), int(330 * size / 500), int(30 * size / 500), int(14 * size / 500))
-    big = size * 4
-    circle = Image.new("L", (big, big), 0)
-    ImageDraw.Draw(circle).ellipse((0, 0, big - 1, big - 1), fill=255)
-    image.putalpha(circle.resize((size, size), lanczos(Image)))
+    image = _pad_circle(image, size)
     image.save(dest)
     return dest
 

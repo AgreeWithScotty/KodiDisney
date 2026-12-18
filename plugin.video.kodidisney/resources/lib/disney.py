@@ -7,10 +7,14 @@ made later by inputstream.adaptive. This module does not handle CDM data.
 """
 
 import base64
+import http.client
 import json
 import re
+import socket
+import ssl
 import time
 import uuid
+import urllib.error
 import urllib.parse
 import urllib.request
 from pathlib import Path
@@ -84,6 +88,99 @@ class _KeepStatus(urllib.request.HTTPErrorProcessor):
 
 
 _OPENER = urllib.request.build_opener(_KeepStatus)
+
+
+class _IPv4HTTPSConnection(http.client.HTTPSConnection):
+    """One connection that resolves AF_INET only. It does not replace getaddrinfo."""
+
+    def connect(self):
+        port = self.port or 443
+        results = socket.getaddrinfo(self.host, port, socket.AF_INET, socket.SOCK_STREAM)
+        last = None
+        for family, socktype, proto, _canon, address in results:
+            sock = socket.socket(family, socktype, proto)
+            try:
+                if self.timeout is not socket._GLOBAL_DEFAULT_TIMEOUT:
+                    sock.settimeout(self.timeout)
+                if getattr(self, "source_address", None):
+                    sock.bind(self.source_address)
+                sock.connect(address)
+            except OSError as error:
+                sock.close()
+                last = error
+                continue
+            context = self._context if getattr(self, "_context", None) is not None else ssl.create_default_context()
+            self.sock = context.wrap_socket(sock, server_hostname=self.host)
+            return
+        if last is not None:
+            raise last
+        raise OSError("no IPv4 address")
+
+
+class _IPv4HTTPSHandler(urllib.request.HTTPSHandler):
+    def https_open(self, req):
+        return self.do_open(
+            _IPv4HTTPSConnection,
+            req,
+            context=self._context,
+            check_hostname=self._check_hostname,
+        )
+
+
+_IPV4_OPENER = urllib.request.build_opener(_KeepStatus, _IPv4HTTPSHandler())
+_TRANSIENT = (
+    urllib.error.URLError,
+    TimeoutError,
+    socket.timeout,
+    ssl.SSLError,
+    ConnectionResetError,
+    ConnectionAbortedError,
+    http.client.RemoteDisconnected,
+)
+
+
+def _transient(error):
+    current = error
+    seen = []
+    while current is not None and current not in seen:
+        seen.append(current)
+        if isinstance(current, _TRANSIENT):
+            return True
+        current = getattr(current, "reason", None) or getattr(current, "__cause__", None)
+    text = str(error).lower()
+    return "timed out" in text or "handshake" in text or "_ssl.c" in text
+
+
+def _handshake_timeout(error):
+    """A connect-time TLS timeout is the case that should move to IPv4."""
+    text = str(error).lower()
+    reason = getattr(error, "reason", None)
+    if reason is not None and reason is not error:
+        text += " " + str(reason).lower()
+    return "timed out" in text or "handshake" in text or "_ssl.c" in text
+
+
+def _urlopen(request, timeout, ipv4=False):
+    opener = _IPV4_OPENER if ipv4 else _OPENER
+    return opener.open(request, timeout=timeout)
+
+
+def fetch_bytes(url, timeout=8, limit=8 * 1024 * 1024):
+    """GET a picture. A timed-out handshake returns empty bytes and never raises."""
+    if not url:
+        return b""
+    ipv4 = False
+    for attempt in range(3):
+        try:
+            request = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
+            response = _urlopen(request, timeout=timeout, ipv4=ipv4)
+            return response.read(limit) or b""
+        except Exception as error:
+            if not _transient(error) or attempt == 2:
+                return b""
+            if _handshake_timeout(error):
+                ipv4 = True
+    return b""
 
 
 class DisneyError(Exception):
@@ -186,13 +283,26 @@ def _fail(stage, **kwargs):
 def urllib_transport(url, payload, headers):
     method = "GET" if payload is None else "POST"
     raw = None if payload is None else json.dumps(payload, separators=(",", ":")).encode("utf-8")
-    request = urllib.request.Request(url, data=raw, headers=headers, method=method)
-    try:
-        response = _OPENER.open(request, timeout=20)
-        status = response.status
-        body = response.read()
-    except Exception as error:
-        _fail("network", method=method, url=redact_url(url), api_message=redact_text(str(error))[:180])
+    ipv4 = False
+    response = None
+    body = b""
+    status = 0
+    for attempt in range(3):
+        request = urllib.request.Request(url, data=raw, headers=headers, method=method)
+        sent = False
+        try:
+            response = _urlopen(request, timeout=20, ipv4=ipv4)
+            sent = True
+            status = response.status
+            body = response.read()
+            break
+        except Exception as error:
+            # A handshake timeout happens before the request is sent, so a POST
+            # retry cannot duplicate it. A failure while reading a POST is not retried.
+            if not _transient(error) or (sent and payload is not None) or attempt == 2:
+                _fail("network", method=method, url=redact_url(url), api_message=redact_text(str(error))[:180])
+            if _handshake_timeout(error):
+                ipv4 = True
     text = body.decode("utf-8", "replace")
     redacted = redact_text(text)
     safe_url = redact_url(url)

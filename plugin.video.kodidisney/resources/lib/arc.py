@@ -216,7 +216,11 @@ def render_mark_circle(logo_path, dest, diameter=768):
     from PIL import Image, ImageDraw
 
     image = Image.new("RGBA", (diameter, diameter), (0, 0, 0, 0))
-    ImageDraw.Draw(image).ellipse((1, 1, diameter - 2, diameter - 2), fill=(8, 9, 8, 255))
+    margin = max(24, diameter // 28)
+    ImageDraw.Draw(image).ellipse(
+        (margin, margin, diameter - 1 - margin, diameter - 1 - margin),
+        fill=(8, 9, 8, 255),
+    )
     mark = Image.open(logo_path).convert("RGBA")
     limit_w, limit_h = int(diameter * 0.72), int(diameter * 0.42)
     scale = min(limit_w / float(mark.width), limit_h / float(mark.height), 1.0)

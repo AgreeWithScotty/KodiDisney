@@ -332,6 +332,10 @@ def main():
     smooth_dis_gaps()
     old_pillow_paints_the_orb()
     smooth_077_rules()
+    handshake_retries_over_ipv4()
+    artwork_timeout_stays_quiet()
+    landing_circle_has_a_clear_margin()
+    landing_back_closes_immediately()
 
 
 def otp_redeem_shape():
@@ -1253,10 +1257,10 @@ def smooth_077_rules():
         raise SystemExit("watch edges")
     if watch_label(25, 60000) != "~0:15 played  ·  ~0:45 left":
         raise SystemExit(watch_label(25, 60000))
-    if exit_decision(False, 0, 10) != "prompt" or exit_decision(True, 8, 10) != "close":
-        raise SystemExit("double back")
-    if exit_decision(True, 0, 10) != "prompt":
-        raise SystemExit("back expired")
+    if exit_decision("menu", 92) != "close" or exit_decision("menu", 10) != "close":
+        raise SystemExit("landing back")
+    if exit_decision("home", 92) != "back":
+        raise SystemExit("child back should not close")
     if left_label(25, 60000) != "~0:45 left" or left_label(100, 60000) != "Watched" or left_label(None) != "":
         raise SystemExit(left_label(25, 60000))
     trailer = {
@@ -1282,6 +1286,134 @@ def smooth_077_rules():
         raise SystemExit("scroll restore")
     print("== smooth 0.7.7 ==")
     print(" studios", studio_window(8, 7), "watch", watch_label(25, 60000), "arc", len(slots))
+
+
+def handshake_retries_over_ipv4():
+    """A handshake timeout on the first attempt retries, and the retry is IPv4."""
+    import urllib.error
+
+    from resources.lib import disney
+
+    calls = []
+
+    class Response(object):
+        status = 200
+
+        def read(self):
+            return b'{"ok": true}'
+
+    def fake_open(request, timeout, ipv4=False):
+        calls.append(ipv4)
+        if len(calls) == 1:
+            raise urllib.error.URLError(TimeoutError("_ssl.c:1119: The handshake operation timed out"))
+        return Response()
+
+    original = disney._urlopen
+    disney._urlopen = fake_open
+    try:
+        data = disney.urllib_transport("https://disney.api.edge.bamgrid.com/explore/v1.10/set/watchlist", None, {})
+    finally:
+        disney._urlopen = original
+    if calls != [False, True]:
+        raise SystemExit("handshake attempts %s" % (calls,))
+    if data != {"ok": True}:
+        raise SystemExit(data)
+    print("== handshake retry ==")
+    print(" attempts", calls)
+
+
+def artwork_timeout_stays_quiet():
+    """A picture that never connects returns empty bytes and does not raise."""
+    import urllib.error
+
+    from resources.lib import disney
+
+    def always_timeout(request, timeout, ipv4=False):
+        raise urllib.error.URLError(TimeoutError("_ssl.c:1119: The handshake operation timed out"))
+
+    original = disney._urlopen
+    disney._urlopen = always_timeout
+    try:
+        data = disney.fetch_bytes("https://disney.images.edge.bamgrid.com/avatar.png", timeout=8)
+    finally:
+        disney._urlopen = original
+    if data != b"":
+        raise SystemExit("artwork timeout returned %s" % (data[:20],))
+    print("== artwork timeout ==")
+    print(" bytes", 0)
+
+
+def landing_circle_has_a_clear_margin():
+    """The avatar PNG is transparent on all four edges, not clipped flat."""
+    import tempfile
+
+    from PIL import Image, ImageDraw
+
+    from resources.lib.ui import _circle
+
+    folder = tempfile.mkdtemp()
+    src = os.path.join(folder, "avatar.png")
+    art = Image.new("RGBA", (400, 400), (180, 40, 40, 255))
+    ImageDraw.Draw(art).ellipse((20, 20, 380, 380), fill=(240, 200, 80, 255))
+    art.save(src)
+    previous = os.environ.get("KODIDISNEY_SHOTS")
+    os.environ["KODIDISNEY_SHOTS"] = folder
+    try:
+        painted = _circle(src)
+    finally:
+        if previous is None:
+            os.environ.pop("KODIDISNEY_SHOTS", None)
+        else:
+            os.environ["KODIDISNEY_SHOTS"] = previous
+    if not painted or not os.path.isfile(painted):
+        raise SystemExit("circle was not painted")
+    image = Image.open(painted).convert("RGBA")
+    width, height = image.size
+    pixels = image.load()
+    for x in range(width):
+        if pixels[x, 0][3] or pixels[x, height - 1][3]:
+            raise SystemExit("circle touches the top or bottom")
+    for y in range(height):
+        if pixels[0, y][3] or pixels[width - 1, y][3]:
+            raise SystemExit("circle touches the left or right")
+    if pixels[width // 2, height // 2][3] == 0:
+        raise SystemExit("circle center is empty")
+    print("== circle margin ==")
+    print(" size", image.size)
+
+
+def landing_back_closes_immediately():
+    """The first Back or Escape on the landing screen closes the window."""
+    from resources.lib.ui import SmoothWindow
+
+    class Action(object):
+        def __init__(self, action_id, button=0):
+            self.action_id = action_id
+            self.button = button
+
+        def getId(self):
+            return self.action_id
+
+        def getButtonCode(self):
+            return self.button
+
+    def one_press(action):
+        window = SmoothWindow("SmoothHome.xml", "/", "Default", "1080i")
+        window.view = "menu"
+        window.history = [{"view": "home"}]
+        closed = []
+        window.close = lambda: closed.append(window.view)
+        window._handle_action(action)
+        if closed != ["menu"]:
+            raise SystemExit("first press did not close: %s %s" % (action.getId(), closed))
+        if window.history:
+            raise SystemExit("history kept the window open")
+
+    one_press(Action(92))
+    one_press(Action(10))
+    one_press(Action(0, 61467))
+    print("== landing back ==")
+    print(" closed", 92, 10, "escape")
 
 
 if __name__ == "__main__":
