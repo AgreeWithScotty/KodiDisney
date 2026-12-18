@@ -285,17 +285,27 @@
             <top>0</top>
             <width>268</width>
             <height>210</height>
-            <aspectratio>keep</aspectratio>
+            <aspectratio>stretch</aspectratio>
+            <texture>card.png</texture>
+            <colordiffuse>FF1C1C1A</colordiffuse>
+          </control>
+          <control type="image">
+            <left>4</left>
+            <top>4</top>
+            <width>260</width>
+            <height>168</height>
+            <aspectratio>scale</aspectratio>
             <texture>$INFO[ListItem.Art(thumb)]</texture>
           </control>
           <control type="label">
             <left>0</left>
-            <top>214</top>
+            <top>176</top>
             <width>268</width>
-            <height>56</height>
+            <height>90</height>
             <font>font12</font>
             <textcolor>FFF2EDE2</textcolor>
             <align>center</align>
+            <aligny>center</aligny>
             <label>$INFO[ListItem.Label]</label>
           </control>
         </itemlayout>
@@ -305,17 +315,36 @@
             <top>0</top>
             <width>268</width>
             <height>210</height>
-            <aspectratio>keep</aspectratio>
+            <aspectratio>stretch</aspectratio>
+            <texture>card.png</texture>
+            <colordiffuse>FF1C1C1A</colordiffuse>
+          </control>
+          <control type="image">
+            <left>4</left>
+            <top>4</top>
+            <width>260</width>
+            <height>168</height>
+            <aspectratio>scale</aspectratio>
             <texture>$INFO[ListItem.Art(thumb)]</texture>
+          </control>
+          <control type="image">
+            <left>0</left>
+            <top>168</top>
+            <width>268</width>
+            <height>4</height>
+            <aspectratio>stretch</aspectratio>
+            <texture>card.png</texture>
+            <colordiffuse>FFF16059</colordiffuse>
           </control>
           <control type="label">
             <left>0</left>
-            <top>214</top>
+            <top>176</top>
             <width>268</width>
-            <height>56</height>
+            <height>90</height>
             <font>font12</font>
             <textcolor>FFF16059</textcolor>
             <align>center</align>
+            <aligny>center</aligny>
             <label>$INFO[ListItem.Label]</label>
           </control>
         </focusedlayout>

@@ -1,3 +1,9 @@
+0.2.11
+- Title text no longer calls FreeTypeFont.getbbox. Older Pillow uses textbbox, getsize, or textsize.
+- Image resize uses LANCZOS, then ANTIALIAS, when Image.Resampling is missing.
+- Opening the add-on from Video add-ons runs the window script instead of a plugin:// file listing.
+- The left rail is poster cards with a dark plate and a coral focus bar.
+
 0.2.10
 - Select, mouse click, and touch activate the focused menu item even when the button does not emit a click.
 - A Disney error while opening For You, Disney+, Hulu, ESPN, Watchlist, or Continue Watching stays on the menu in red and as a notification, with the traceback in kodi.log.

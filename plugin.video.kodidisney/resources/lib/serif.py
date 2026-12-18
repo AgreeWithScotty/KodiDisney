@@ -11,6 +11,8 @@ import struct
 import zlib
 from pathlib import Path
 
+from resources.lib.pillowcompat import text_bbox
+
 _MEDIA = Path(__file__).resolve().parents[1] / "skins" / "Default" / "media"
 _META = None
 _PIXELS = None
@@ -85,12 +87,13 @@ def _render_font(text, dest, width, height, size):
     if not font_path.is_file():
         return ""
     font = ImageFont.truetype(str(font_path), int(size))
-    bbox = font.getbbox(text)
+    draw = ImageDraw.Draw(Image.new("RGBA", (1, 1)))
+    bbox = text_bbox(text, font, draw)
     text_w = max(1, bbox[2] - bbox[0] + 8)
     text_h = max(1, bbox[3] - bbox[1] + 8)
     if text_w > width and width > 8:
         font = ImageFont.truetype(str(font_path), max(12, int(size * width / text_w)))
-        bbox = font.getbbox(text)
+        bbox = text_bbox(text, font, draw)
         text_w = max(1, bbox[2] - bbox[0] + 8)
         text_h = max(1, bbox[3] - bbox[1] + 8)
     canvas_w = min(width, text_w)

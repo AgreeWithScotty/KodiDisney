@@ -10,6 +10,7 @@ import xbmcaddon
 import xbmcgui
 
 from resources.lib.disney import DisneyError
+from resources.lib.pillowcompat import composite, lanczos, text_bbox, text_width
 from resources.lib.plugin import _sign_in as sign_in
 from resources.lib.plugin import play_now
 from resources.lib.serif import render_title
@@ -252,7 +253,10 @@ class SmoothWindow(xbmcgui.WindowXML):
         title = item.get("title") or ""
         meta = item.get("meta") or ""
         plot = item.get("plot") or ""
-        self._paint(title, 353, 303, 876, 158, 106)
+        try:
+            self._paint(title, 353, 303, 876, 158, 106)
+        except Exception:
+            xbmc.log(traceback.format_exc(), getattr(xbmc, "LOGWARNING", 2))
         self._hide(253)
         self._hide(203)
         self._hide(204)
@@ -694,10 +698,45 @@ def _content_square(image):
     return image.crop((left, top, left + side, top + side))
 
 
+def _local_image(src):
+    """A file Pillow can open. https artwork is cached so the TitleOrb can be painted."""
+    if not src:
+        return ""
+    if os.path.isfile(src):
+        return src
+    if not str(src).startswith("https://"):
+        return ""
+    import hashlib
+
+    folder = os.environ.get("KODIDISNEY_SHOTS", "/tmp/kodidisney-shots")
+    try:
+        os.makedirs(folder)
+    except OSError:
+        pass
+    dest = os.path.join(folder, hashlib.sha1(src.encode("utf-8")).hexdigest()[:20] + ".img")
+    if os.path.isfile(dest) and os.path.getsize(dest) > 32:
+        return dest
+    try:
+        import urllib.request
+
+        request = urllib.request.Request(src, headers={"User-Agent": "BAMSDK"})
+        with urllib.request.urlopen(request, timeout=8) as response:
+            data = response.read(8 * 1024 * 1024)
+        if not data:
+            return ""
+        with open(dest, "wb") as handle:
+            handle.write(data)
+    except Exception:
+        return ""
+    return dest if os.path.isfile(dest) else ""
+
+
 def _circle(src, title="", meta=""):
     """One circle. TitleOrb's scrim is painted into the home image; there is no second ring."""
-    if not src or not os.path.isfile(src):
+    local = _local_image(src)
+    if not local:
         return src
+    src = local
     try:
         from PIL import Image, ImageDraw, ImageFont
     except ImportError:
@@ -709,7 +748,7 @@ def _circle(src, title="", meta=""):
         pass
     dest = os.path.join(folder, "circle-%s-%s.png" % (os.path.basename(src), "orb" if title else "plain"))
     size = 1000
-    image = _content_square(Image.open(src).convert("RGBA")).resize((size, size), Image.Resampling.LANCZOS)
+    image = _content_square(Image.open(src).convert("RGBA")).resize((size, size), lanczos(Image))
     if title or meta:
         shade_h = int(size * 235 / 500)
         shade = Image.new("RGBA", (size, shade_h), (0, 0, 0, 0))
@@ -723,7 +762,7 @@ def _circle(src, title="", meta=""):
             else:
                 alpha = int(0xDD + (0xEE - 0xDD) * ((t - 0.66) / 0.34))
             draw_shade.line([(0, y), (size, y)], fill=(0, 0, 0, max(0, min(255, alpha))))
-        image.alpha_composite(shade, (0, size - shade_h))
+        composite(image, shade, (0, size - shade_h))
         font_path = os.path.join(
             os.path.dirname(os.path.dirname(__file__)),
             "skins",
@@ -737,7 +776,7 @@ def _circle(src, title="", meta=""):
     big = size * 4
     circle = Image.new("L", (big, big), 0)
     ImageDraw.Draw(circle).ellipse((0, 0, big - 1, big - 1), fill=255)
-    image.putalpha(circle.resize((size, size), Image.Resampling.LANCZOS))
+    image.putalpha(circle.resize((size, size), lanczos(Image)))
     image.save(dest)
     return dest
 
@@ -751,12 +790,12 @@ def _draw_slot(draw, text, font_path, x, y, width, height, size):
     font_size = max(12, int(size))
     font = ImageFont.truetype(font_path, font_size)
     while font_size > 12:
-        bbox = font.getbbox(text)
+        bbox = text_bbox(text, font, draw)
         if bbox[2] - bbox[0] <= width - 8 and bbox[3] - bbox[1] <= height - 4:
             break
         font_size -= 1
         font = ImageFont.truetype(font_path, font_size)
-    bbox = font.getbbox(text)
+    bbox = text_bbox(text, font, draw)
     tx = x + (width - (bbox[2] - bbox[0])) // 2 - bbox[0]
     ty = y + (height - (bbox[3] - bbox[1])) // 2 - bbox[1]
     draw.text((tx, ty), text, font=font, fill=(242, 237, 226, 255))
@@ -787,7 +826,7 @@ def _synopsis_lines(text, width):
     current = ""
     for word in text.split(" "):
         trial = word if not current else current + " " + word
-        if font.getlength(trial) <= width:
+        if text_width(trial, font) <= width:
             current = trial
         else:
             if current:

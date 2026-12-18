@@ -330,6 +330,7 @@ def main():
     artwork_and_avatar_follow_android()
     former_stubs_call_disney()
     smooth_dis_gaps()
+    old_pillow_paints_the_orb()
 
 
 def otp_redeem_shape():
@@ -1158,6 +1159,66 @@ def smooth_dis_gaps():
         raise SystemExit(version)
     print("== smooth-dis gaps ==")
     print(" pages", len(collected), "genres", titles, "offline", local_rows[0]["title"])
+
+
+def old_pillow_paints_the_orb():
+    """Kodi 21's Pillow FreeTypeFont has getsize and no getbbox."""
+    from PIL import Image, ImageFont
+
+    from resources.lib.pillowcompat import lanczos, text_bbox
+    from resources.lib.serif import render_title
+    from resources.lib.ui import _circle
+
+    class OldFont(object):
+        def __init__(self, inner):
+            self._inner = inner
+
+        def getsize(self, text):
+            if hasattr(self._inner, "getbbox"):
+                box = self._inner.getbbox(text)
+                return (max(1, box[2] - box[0]), max(1, box[3] - box[1]))
+            return self._inner.getsize(text)
+
+        def __getattr__(self, name):
+            if name in ("getbbox", "getlength"):
+                raise AttributeError(name)
+            return getattr(self._inner, name)
+
+    real_truetype = ImageFont.truetype
+    font_path = os.path.join(ADDON, "resources", "skins", "Default", "fonts", "NotoSerifDisplay-Regular.ttf")
+
+    class _OldImage(object):
+        LANCZOS = 1
+        ANTIALIAS = 1
+
+    if lanczos(_OldImage) != 1:
+        raise SystemExit("lanczos fallback")
+
+    def wrapped(path, size=10, *args, **kwargs):
+        return OldFont(real_truetype(path, size, *args, **kwargs))
+
+    folder = tempfile.mkdtemp(prefix="kodidisney-pillow-")
+    try:
+        ImageFont.truetype = wrapped
+        sample = wrapped(font_path, 32)
+        if hasattr(sample, "getbbox"):
+            raise SystemExit("old font still exposes getbbox")
+        box = text_bbox("The Mandalorian", sample, object())
+        if box[2] <= box[0] or box[3] <= box[1]:
+            raise SystemExit("text box %s" % (box,))
+        title_path = os.path.join(folder, "title.png")
+        painted = render_title("The Mandalorian", title_path, 480, 96, 40)
+        if not painted or os.path.getsize(painted) < 32:
+            raise SystemExit("title png %s" % painted)
+        poster = os.path.join(folder, "poster.png")
+        Image.new("RGBA", (90, 130), (30, 70, 140, 255)).save(poster)
+        orb = _circle(poster, title="The Mandalorian", meta="TV-14")
+        if not orb or not os.path.isfile(orb) or os.path.getsize(orb) < 32:
+            raise SystemExit("orb png %s" % orb)
+    finally:
+        ImageFont.truetype = real_truetype
+    print("== old pillow ==")
+    print(" title", os.path.getsize(painted), "orb", os.path.getsize(orb))
 
 
 if __name__ == "__main__":
