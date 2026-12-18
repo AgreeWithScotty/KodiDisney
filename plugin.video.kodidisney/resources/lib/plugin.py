@@ -167,6 +167,12 @@ def _watch_progress(client, plan, row):
         position = 0
         duration = 0
         last_sent = 0
+        resume = client.saved_position(plan.get("resource_id"))
+        if resume > 1000:
+            try:
+                player.seekTime(resume / 1000.0)
+            except RuntimeError:
+                pass
         while player.isPlaying():
             try:
                 position = int(player.getTime() * 1000)
@@ -181,7 +187,7 @@ def _watch_progress(client, plan, row):
             xbmc.sleep(1000)
         if duration > 0:
             client.remember_progress(plan.get("resource_id"), position, duration, True, row)
-        _send_progress(client, plan, position)
+            _send_progress(client, plan, position)
 
     threading.Thread(target=run, daemon=True).start()
 

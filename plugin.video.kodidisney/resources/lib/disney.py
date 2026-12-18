@@ -918,6 +918,15 @@ class Client(object):
             "resource_id": resource_id,
         }
 
+    def saved_position(self, resource_id):
+        """Unfinished position on this device, in milliseconds. Completed plays start over."""
+        session = self.load_session() or {}
+        profile_id = session.get("profileId") or ""
+        state = ((self._progress_store().get("positions") or {}).get(profile_id) or {}).get(resource_id or "")
+        if not isinstance(state, dict) or state.get("completed"):
+            return 0
+        return int(state.get("position") or 0)
+
     def remember_progress(self, resource_id, position_ms, duration_ms, ended=False, row=None):
         """Keep a position on this device. Completed means ended or inside the last 15 seconds."""
         session = self.load_session() or {}

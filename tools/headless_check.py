@@ -1122,6 +1122,8 @@ def smooth_dis_gaps():
     offline = Client(tempfile.mkdtemp(prefix="kodidisney-offline-"), transport=paged)
     offline.save_session("test-access-token", "test-refresh-token", "prof-9")
     offline.remember_progress("local-1", 5000, 100000, False, {"title": "On this TV", "resource_id": "local-1"})
+    if offline.saved_position("local-1") != 5000:
+        raise SystemExit("saved position %s" % offline.saved_position("local-1"))
 
     def down(url, payload, headers):
         raise DisneyError("network", api_message="offline")
