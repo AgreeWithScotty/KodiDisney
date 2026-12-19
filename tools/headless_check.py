@@ -339,6 +339,7 @@ def main():
     scott_0215_fixes()
     fast_0216()
     sticky_0217()
+    inline_0218()
 
 
 def otp_redeem_shape():
@@ -1799,6 +1800,100 @@ def sticky_0217():
         raise SystemExit("disk cache miss %s %s" % (calls["n"], page))
     print("== sticky 0.2.17 ==")
     print(" sockets", Conn.made, "parallel", state["peak"])
+
+
+def inline_0218():
+    """Inline page items skip the set request, and a slow hub does not block the click."""
+    import tempfile
+    import time
+
+    from resources.lib.disney import Client
+    from resources.lib.ui import SmoothWindow
+
+    calls = []
+
+    def transport(url, payload, headers):
+        calls.append(url)
+        if "refId=home" in url:
+            return {"data": {"deeplink": {"actions": [{"type": "browse", "pageId": "home-page"}]}}}
+        if "home-page" in url:
+            return {
+                "data": {
+                    "page": {
+                        "containers": [
+                            {
+                                "type": "set",
+                                "id": "for-you",
+                                "visuals": {"title": "For You"},
+                                "pagination": {"hasMore": True},
+                                "items": [
+                                    {
+                                        "type": "view",
+                                        "visuals": {"title": "Andor"},
+                                        "actions": [{"type": "playback", "resourceId": "andor"}],
+                                    }
+                                ],
+                            }
+                        ]
+                    }
+                }
+            }
+        raise SystemExit("follow-up request %s" % url)
+
+    folder = tempfile.mkdtemp(prefix="kodidisney-inline-")
+    client = Client(folder, transport=transport)
+    client.save_session("access-token", "refresh-token", "profile-1")
+    screen = client.home_screen()
+    if screen["rows"][0]["title"] != "Andor" or not screen.get("next"):
+        raise SystemExit("inline home %s" % screen)
+    if any("/set/" in url for url in calls):
+        raise SystemExit("set waterfall %s" % calls)
+
+    class Box(object):
+        def __getattr__(self, _name):
+            return lambda *_args, **_kwargs: 0
+
+    class Slow(object):
+        def home_ready(self):
+            return False
+
+        def home_screen(self):
+            time.sleep(0.25)
+            return {"rows": [{"title": "Andor"}], "next": None}
+
+        def progress_for(self, _resource):
+            return None
+
+    window = SmoothWindow("SmoothHome.xml", "/", "Default", "1080i")
+    window.getControl = lambda _id: Box()
+    window.setProperty = lambda *_args: None
+    window.setFocusId = lambda *_args: None
+    window.client = Slow()
+    window.view = "menu"
+    started = time.time()
+    window._open_home()
+    elapsed = time.time() - started
+    if elapsed >= 0.05 or window.view != "home" or window.screen_title != "For You":
+        raise SystemExit("click blocked %.3f %s" % (elapsed, window.view))
+    time.sleep(0.4)
+    if not window.results or window.results[0]["title"] != "Andor":
+        raise SystemExit("worker did not paint %s" % window.results)
+
+    window = SmoothWindow("SmoothHome.xml", "/", "Default", "1080i")
+    window.getControl = lambda _id: Box()
+    window.setProperty = lambda *_args: None
+    window.setFocusId = lambda *_args: None
+    window.client = Slow()
+    window.view = "menu"
+    window._open_home()
+    window._back()
+    time.sleep(0.4)
+    if window.view != "menu":
+        raise SystemExit("back did not restore %s" % window.view)
+    if any((row or {}).get("title") == "Andor" for row in window.results or []):
+        raise SystemExit("stale worker overwrote the menu")
+    print("== inline 0.2.18 ==")
+    print(" calls", len(calls), "click_ms", int(elapsed * 1000))
 
 
 if __name__ == "__main__":

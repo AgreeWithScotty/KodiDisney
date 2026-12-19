@@ -197,6 +197,7 @@ class SmoothWindow(xbmcgui.WindowXML):
         self.screen_title = "For You"
         self.history = []
         self._click_from_button = None
+        self._nav_token = 0
 
     def close(self):
         """End doModal on this thread. A second close must not raise."""
@@ -366,6 +367,7 @@ class SmoothWindow(xbmcgui.WindowXML):
             )
 
     def _back(self):
+        self._nav_token = getattr(self, "_nav_token", 0) + 1
         if self.view in ("menu", "signin"):
             self.history = []
             self.close()
@@ -612,70 +614,113 @@ class SmoothWindow(xbmcgui.WindowXML):
         except Exception:
             xbmc.log(traceback.format_exc(), getattr(xbmc, "LOGWARNING", 2))
 
+    def _arm_nav(self, title, view):
+        """Show the destination at once. The network fetch must not run on this thread."""
+        self._nav_token = getattr(self, "_nav_token", 0) + 1
+        self._remember()
+        self.screen_title = title
+        self.results = []
+        self.master_rows = []
+        self.page_next = None
+        self.format = "all"
+        try:
+            self.getControl(712).setLabel(title)
+        except RuntimeError:
+            pass
+        try:
+            self._fill_rail([])
+        except RuntimeError:
+            pass
+        self._note("Loading")
+        self._show(view, remember=False)
+        return self._nav_token
+
+    def _load_async(self, title, view, fetch, paint):
+        token = self._arm_nav(title, view)
+
+        def work():
+            try:
+                data = fetch()
+            except DisneyError as error:
+                if token == self._nav_token and not self.finished:
+                    _surface(error, self)
+                return
+            except Exception:
+                xbmc.log(traceback.format_exc(), getattr(xbmc, "LOGWARNING", 2))
+                return
+            if token != self._nav_token or self.finished:
+                return
+            try:
+                self._note("")
+                paint(data)
+            except Exception:
+                xbmc.log(traceback.format_exc(), getattr(xbmc, "LOGWARNING", 2))
+
+        threading.Thread(target=work, daemon=True).start()
+
     def _open_home(self):
         if self.showcase:
             self._open_rows(self._mock)
             return
-        try:
-            rails = self.client.home_rails()
-            if not rails:
-                raise DisneyError("home", api_message="Disney+ did not return a rail.")
-            page = self.client.catalog_page("set", rails[0]["set_id"])
-        except DisneyError as error:
-            _surface(error, self)
+        if self.client and self.client.home_ready():
+            try:
+                screen = self.client.home_screen()
+            except DisneyError as error:
+                _surface(error, self)
+                return
+            self._open_rows(screen["rows"], screen.get("next"), "For You")
             return
-        self._open_rows(page["rows"], page["next"], "For You")
+        self._load_async(
+            "For You",
+            "home",
+            self.client.home_screen,
+            lambda screen: self._open_rows(screen["rows"], screen.get("next"), "For You", remember=False),
+        )
 
     def _open_named(self, label):
-        try:
+        def fetch():
             if label == "Continue Watching":
-                page = self.client.continue_page()
-                self._open_rows(page["rows"], page["next"], "Continue watching", "continue")
-                return
+                return self.client.continue_page()
             if label == "Watchlist":
-                rows = self.client.watchlist_titles()
-            elif label == "Hulu":
-                self._open_studios(self.client.hulu_studios())
+                return {"rows": self.client.watchlist_titles(), "next": None, "view": "home"}
+            if label == "Hulu":
+                return {"studios": self.client.hulu_studios()}
+            if label == "ESPN":
+                return {"rows": self.client.espn_titles(), "next": None}
+            return {"rows": [], "next": None}
+
+        def paint(data):
+            if data.get("studios") is not None:
+                self._open_studios(data["studios"], remember=False)
                 return
-            elif label == "ESPN":
-                rows = self.client.espn_titles()
-            else:
-                rows = []
-        except DisneyError as error:
-            _surface(error, self)
-            return
-        self._open_rows(rows, title=label)
+            view = "continue" if label == "Continue Watching" else "home"
+            self._open_rows(data.get("rows") or [], data.get("next"), label if label != "Continue Watching" else "Continue watching", view, remember=False)
+
+        self._load_async(label, "studios" if label == "Hulu" else ("continue" if label == "Continue Watching" else "home"), fetch, paint)
 
     def _open_brands(self):
-        try:
-            rows = list(self.client.brand_rows())
-        except DisneyError as error:
-            _surface(error, self)
-            return
-        self._remember()
-        self.brand_rows = rows
-        self.brand_index = 0
-        try:
-            self.getControl(540).setLabel("Disney+")
-        except RuntimeError:
-            pass
-        self._show("brands", remember=False)
-        self._paint_brands()
+        def paint(rows):
+            self.brand_rows = list(rows or [])
+            self.brand_index = 0
+            try:
+                self.getControl(540).setLabel("Disney+")
+            except RuntimeError:
+                pass
+            self._paint_brands()
+
+        self._load_async("Disney+", "brands", self.client.brand_rows, paint)
 
     def _open_genres(self):
-        try:
-            rows = list(self.client.genre_rows())
-        except DisneyError as error:
-            _surface(error, self)
-            return
-        self._remember()
-        self.genre_rows = rows
-        self.genre_index = 0
-        self._show("genres", remember=False)
-        self._paint_genres()
+        def paint(rows):
+            self.genre_rows = list(rows or [])
+            self.genre_index = 0
+            self._paint_genres()
 
-    def _open_rows(self, rows, nxt=None, title="For You", view="home"):
-        self._remember()
+        self._load_async("Genres", "genres", self.client.genre_rows, paint)
+
+    def _open_rows(self, rows, nxt=None, title="For You", view="home", remember=True):
+        if remember:
+            self._remember()
         rows = [row for row in rows or [] if row.get("title")]
         self.master_rows = list(rows)
         self.format = "all"
@@ -751,40 +796,74 @@ class SmoothWindow(xbmcgui.WindowXML):
             listing.addItem(_rail_item(row))
 
     def _activate(self, item):
-        try:
-            if not item:
-                return
-            if self.view == "episodes" and item.get("resource_id"):
-                play_now(self.client, item["resource_id"], item, self)
-                return
-            if item.get("feed"):
-                page = self.client.browse_feed(item["feed"])
-                self._open_rows(page["rows"], page["next"], item.get("title") or "Genre")
-                return
-            if item.get("media_kind") == "series" and item.get("page_id"):
-                self._open_seasons(item, self.client.browse_ref("page", item["page_id"]))
-                return
-            if item.get("season_id") and not item.get("resource_id"):
-                page = self.client.catalog_page("season", item["season_id"])
-                self._open_episodes(item, page["rows"], page["next"])
-                return
-            if item.get("set_id") and not item.get("resource_id"):
-                page = self.client.catalog_page("set", item["set_id"])
-                self._open_rows(page["rows"], page["next"], item.get("title") or "Titles")
-                return
-            if item.get("deeplink_id") and not item.get("resource_id"):
-                self._open_rows(self.client.browse_ref("deeplink", item["deeplink_id"]), title=item.get("title") or "Titles")
-                return
-            if item.get("page_id") and not item.get("resource_id"):
-                rows = self.client.browse_ref("page", item["page_id"])
+        if not item:
+            return
+        if self.view == "episodes" and item.get("resource_id"):
+            play_now(self.client, item["resource_id"], item, self)
+            return
+        if item.get("items") and item.get("set_id") and not item.get("resource_id"):
+            self._open_rows(item["items"], item.get("next"), item.get("title") or "Titles")
+            return
+        if item.get("feed"):
+            self._load_async(
+                item.get("title") or "Genre",
+                "home",
+                lambda: self.client.browse_feed(item["feed"]),
+                lambda page: self._open_rows(page["rows"], page["next"], item.get("title") or "Genre", remember=False),
+            )
+            return
+        if item.get("media_kind") == "series" and item.get("page_id"):
+            self._load_async(
+                item.get("title") or "Seasons",
+                "seasons",
+                lambda: self.client.browse_ref("page", item["page_id"]),
+                lambda rows: self._open_seasons(item, rows, remember=False),
+            )
+            return
+        if item.get("season_id") and not item.get("resource_id"):
+            self._load_async(
+                item.get("title") or "Episodes",
+                "episodes",
+                lambda: self.client.catalog_page("season", item["season_id"]),
+                lambda page: self._open_episodes(item, page["rows"], page["next"], remember=False),
+            )
+            return
+        if item.get("set_id") and not item.get("resource_id"):
+            self._load_async(
+                item.get("title") or "Titles",
+                "home",
+                lambda: self.client.catalog_page("set", item["set_id"]),
+                lambda page: self._open_rows(page["rows"], page["next"], item.get("title") or "Titles", remember=False),
+            )
+            return
+        if item.get("deeplink_id") and not item.get("resource_id"):
+            self._load_async(
+                item.get("title") or "Titles",
+                "home",
+                lambda: self.client.browse_ref("deeplink", item["deeplink_id"]),
+                lambda rows: self._open_rows(rows, title=item.get("title") or "Titles", remember=False),
+            )
+            return
+        if item.get("page_id") and not item.get("resource_id"):
+            def fetch_page():
+                return self.client.browse_ref("page", item["page_id"])
+
+            def paint_page(rows):
                 if any(row.get("season_id") for row in rows) or item.get("media_kind") == "episode":
-                    self._open_seasons(item, rows)
+                    self._open_seasons(item, rows, remember=False)
                     return
-            if item.get("page_id") and item.get("media_kind") == "episode":
-                self._open_seasons(item, self.client.browse_ref("page", item["page_id"]))
-                return
-        except DisneyError as error:
-            _surface(error, self)
+                self._apply_hero(item)
+                self._show("details", remember=False)
+
+            self._load_async(item.get("title") or "Disney+", "details", fetch_page, paint_page)
+            return
+        if item.get("page_id") and item.get("media_kind") == "episode":
+            self._load_async(
+                item.get("title") or "Seasons",
+                "seasons",
+                lambda: self.client.browse_ref("page", item["page_id"]),
+                lambda rows: self._open_seasons(item, rows, remember=False),
+            )
             return
         self.origin = self.view if self.view in ("home", "search", "brands", "studios", "continue") else "menu"
         self._apply_hero(item)
@@ -825,12 +904,12 @@ class SmoothWindow(xbmcgui.WindowXML):
             return
         if not text:
             return
-        try:
-            items = self.client.search(text)
-        except DisneyError as error:
-            _surface(error, self)
-            return
-        self._open_rows(items or [], title="Search", view="search")
+        self._load_async(
+            "Search",
+            "search",
+            lambda: self.client.search(text) or [],
+            lambda items: self._open_rows(items, title="Search", view="search", remember=False),
+        )
 
     def _play_trailer(self):
         if self.showcase or not self.hero:
@@ -972,8 +1051,9 @@ class SmoothWindow(xbmcgui.WindowXML):
             return
         self._activate(row)
 
-    def _open_studios(self, rows):
-        self._remember()
+    def _open_studios(self, rows, remember=True):
+        if remember:
+            self._remember()
         self.studio_rows = [row for row in rows or [] if row.get("title")]
         self.studio_index = 0
         try:
@@ -1210,8 +1290,9 @@ class SmoothWindow(xbmcgui.WindowXML):
         elif self.view == "details" and self.hero:
             self._apply_hero(self._with_progress(self.hero))
 
-    def _open_seasons(self, item, rows):
-        self._remember()
+    def _open_seasons(self, item, rows, remember=True):
+        if remember:
+            self._remember()
         self.season_rows = order_seasons([row for row in rows if row.get("season_id")])
         self.season_pos = 0
         listing = self.getControl(820)
@@ -1243,8 +1324,9 @@ class SmoothWindow(xbmcgui.WindowXML):
         for index, row in enumerate(rows):
             listing.addItem(_episode_item(self._with_progress(row), index))
 
-    def _open_episodes(self, season, rows, nxt):
-        self._remember()
+    def _open_episodes(self, season, rows, nxt, remember=True):
+        if remember:
+            self._remember()
         self.episode_rows = [row for row in rows or [] if row.get("title")]
         self.episode_pos = 0
         self.page_next = nxt

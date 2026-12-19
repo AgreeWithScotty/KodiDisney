@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="UTF-8" standalone="yes"?>
-<addon id="plugin.video.kodidisney" name="Smooth Disney+" version="0.2.17" provider-name="AgreeWithScotty">
+<addon id="plugin.video.kodidisney" name="Smooth Disney+" version="0.2.18" provider-name="AgreeWithScotty">
   <requires>
     <import addon="xbmc.python" version="3.0.1"/>
     <import addon="inputstream.adaptive" version="21.5.0"/>
@@ -15,7 +15,7 @@
     <platform>all</platform>
     <license>GPL-3.0-only</license>
     <source>https://github.com/AgreeWithScotty/KodiDisney</source>
-    <news>0.2.17[CR]- Disney stays on the working IPv4 connection instead of timing out on IPv6 for every request. Hubs warm together, and a relaunch opens from the saved catalog.</news>
+    <news>0.2.18[CR]- The first screen uses titles already inside the Disney page, with no extra set request. Menu clicks return immediately and load in the background.</news>
     <assets>
       <icon>icon.png</icon>
       <fanart>fanart.jpg</fanart>

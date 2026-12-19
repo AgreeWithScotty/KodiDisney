@@ -1100,6 +1100,35 @@ class Client(object):
         self._cache.put(key, {"rows": found, "next": None})
         return found
 
+    def home_ready(self):
+        """True when the first home rail can paint without another request."""
+        try:
+            self.ensure_profile()
+        except DisneyError:
+            return False
+        page_id = self._cache.deeplink(self._ensured, "home")
+        if not page_id:
+            return False
+        cached, _state = self._cache.lookup((self._ensured, "rails", page_id, 0))
+        if not cached or not cached.get("rows"):
+            return False
+        first = cached["rows"][0]
+        if first.get("items"):
+            return True
+        return bool(first.get("set_id") and self._cache.get((self._ensured, "set", first["set_id"], 0)))
+
+    def home_screen(self):
+        """First paint from the page's embedded rail. A set request waits for a scroll."""
+        found = self.home_rails()
+        if not found:
+            _fail("home", api_message="Disney+ did not return a rail.")
+        first = found[0]
+        if first.get("items"):
+            return {"rows": first["items"], "next": first.get("next")}
+        if first.get("set_id"):
+            return self.catalog_page("set", first["set_id"])
+        return {"rows": [], "next": None}
+
     def _refresh_home(self):
         try:
             self.home_rails(force=True)
@@ -1241,6 +1270,17 @@ class Client(object):
                 _fail("catalog_feed", api_message="That genre feed is larger than Disney allows.")
             page = self.catalog_page(source.get("kind"), source.get("ref"), source.get("offset") or 0)
             for row in page["rows"]:
+                if row.get("set_id") and row.get("items"):
+                    for item in row["items"]:
+                        key = item.get("resource_id") or item.get("page_id") or item.get("title")
+                        if key not in seen:
+                            seen.add(key)
+                            rows.append(item)
+                            if len(rows) >= limit:
+                                break
+                    if row.get("next") and len(rows) < limit:
+                        pending.append(row["next"])
+                    continue
                 if row.get("set_id") and not row.get("resource_id"):
                     pending.append({"kind": "set", "ref": row["set_id"], "offset": 0})
                     continue
@@ -1293,8 +1333,10 @@ class Client(object):
             matches = [row for row in self.home_rails() if (row.get("title") or "").strip().lower() == "continue watching"]
             if not matches:
                 return {"rows": self._merge_continue([]), "next": None}
-            page = self.catalog_page("set", matches[0]["set_id"])
             self._cache.remember_deeplink(self._ensured, "continue", matches[0]["set_id"])
+            if matches[0].get("items"):
+                return {"rows": self._merge_continue(matches[0]["items"]), "next": matches[0].get("next")}
+            page = self.catalog_page("set", matches[0]["set_id"])
             page["rows"] = self._merge_continue(page["rows"])
             return page
         except DisneyError:
@@ -1319,9 +1361,10 @@ class Client(object):
 
     def watchlist_titles(self):
         rows = self.browse_ref("deeplink", "watchlist")
-        if len(rows) == 1 and rows[0].get("set_id"):
-            return self.browse_ref("set", rows[0]["set_id"])
-        return rows
+        inline = _use_inline(rows)
+        if inline is not None:
+            return inline["rows"]
+        return self.catalog_page("set", rows[0]["set_id"])["rows"]
 
     def brand_rows(self):
         """The published Brands set Smooth-Dis menus() browses, with each brand's own action."""
@@ -1364,6 +1407,8 @@ class Client(object):
                 "catalog_hulu_studios",
                 api_message="Hulu did not return its studios collection." if not studios else "Hulu returned more than one studios collection.",
             )
+        if studios[0].get("items"):
+            return studios[0]["items"]
         return self.catalog_page("set", studios[0]["set_id"])["rows"]
 
     def espn_titles(self):
@@ -1385,10 +1430,28 @@ class Client(object):
 
     def _navigation_rows(self):
         self.ensure_profile()
+        key = (self._ensured, "globalNav", "nav", 0)
+        cached, state = self._cache.lookup(key)
+        if cached is not None:
+            _log_info("Smooth Disney+ cache hit globalNav")
+            if state == "stale":
+                threading.Thread(target=self._refresh_nav, daemon=True).start()
+            return cached["rows"]
         data = self._authed(EXPLORE + "/globalNav")
         found = []
         _scan_nav(data, found, 0)
+        self._cache.put(key, {"rows": found, "next": None})
         return found
+
+    def _refresh_nav(self):
+        try:
+            self.ensure_profile()
+            data = self._authed(EXPLORE + "/globalNav")
+            found = []
+            _scan_nav(data, found, 0)
+            self._cache.put((self._ensured, "globalNav", "nav", 0), {"rows": found, "next": None})
+        except DisneyError:
+            return
 
     def save_watchlist(self, page_info, action_info, add=True):
         """POST the same watchlist envelope Smooth-Dis sends. No local fake list."""
@@ -2259,6 +2322,29 @@ def _skip(title):
     return title.strip().lower() == "hulu"
 
 
+def _inline_set(node):
+    """Titles already embedded in a page container. No second set request."""
+    rows = []
+    items = node.get("items") if isinstance(node.get("items"), list) else []
+    for child in items:
+        if isinstance(child, dict):
+            _walk(child, rows, "title", 0)
+    paging = node.get("pagination") if isinstance(node.get("pagination"), dict) else {}
+    nxt = None
+    if paging.get("hasMore") is True and node.get("id") and items:
+        nxt = {"kind": "set", "ref": node["id"], "offset": len(items)}
+    return rows, nxt
+
+
+def _use_inline(rows):
+    """Prefer embedded titles. Fetch the set only when the page did not include them."""
+    if len(rows or []) == 1 and rows[0].get("set_id"):
+        if rows[0].get("items"):
+            return {"rows": rows[0]["items"], "next": rows[0].get("next")}
+        return None
+    return {"rows": rows or [], "next": None}
+
+
 def rails(page):
     found = []
     _walk(page, found, "set", 0)
@@ -2279,7 +2365,16 @@ def _walk(node, found, want, depth):
     if kind == "set" and want == "set" and node.get("id") and title and not _skip(title):
         if _exclusion(title):
             return
-        found.append({"title": title, "set_id": node["id"], "art": _artwork(node)})
+        inline, nxt = _inline_set(node)
+        found.append(
+            {
+                "title": title,
+                "set_id": node["id"],
+                "art": _artwork(node),
+                "items": inline,
+                "next": nxt,
+            }
+        )
         return
     if want == "title" and title and kind != "set" and not _skip(title):
         resource, page_id = _actions(node)

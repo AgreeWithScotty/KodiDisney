@@ -1,3 +1,8 @@
+0.2.18
+- Home and hubs paint from the titles already included in the Disney page. A set request waits until you scroll for more.
+- globalNav and deeplink targets stay in the saved catalog, so the next open does not ask for them again.
+- Choosing a section shows that screen at once. The network request runs in the background, and Back drops a result that arrives too late.
+
 0.2.17
 - Disney connections try IPv4 first and keep that socket for the next request. A dead handshake waits 8 seconds, not 20, and is retried twice.
 - For You, Disney+, Hulu, Genres, and Watchlist warm at the same time after sign-in.
