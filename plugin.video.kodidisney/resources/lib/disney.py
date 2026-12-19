@@ -297,6 +297,60 @@ def _decode_body(raw, encoding):
 _POOL = ConnectionPool()
 
 
+class ArtPrefetcher(object):
+    """One worker, the next few images only. A later focus replaces the queue."""
+
+    def __init__(self, pool, limit=4):
+        self.pool = pool
+        self.limit = limit
+        self.fetched = []
+        self._seen = set()
+        self._pending = []
+        self._lock = threading.Lock()
+        self._thread = None
+
+    def submit(self, urls):
+        chosen = []
+        for url in urls or []:
+            if not isinstance(url, str) or not url.startswith("https://"):
+                continue
+            if url in chosen:
+                continue
+            chosen.append(url)
+            if len(chosen) >= self.limit:
+                break
+        with self._lock:
+            fresh = [url for url in chosen if url not in self._seen]
+            for url in fresh:
+                self._seen.add(url)
+            if not fresh:
+                return []
+            self._pending = list(fresh)
+            if self._thread is None or not self._thread.is_alive():
+                self._thread = threading.Thread(target=self._run, daemon=True)
+                self._thread.start()
+        return fresh
+
+    def _run(self):
+        while True:
+            with self._lock:
+                if not self._pending:
+                    return
+                url = self._pending.pop(0)
+            try:
+                request = urllib.request.Request(url, method="GET")
+                self.pool.exchange(request, 8)
+            except Exception:
+                pass
+            with self._lock:
+                self.fetched.append(url)
+
+    def join(self, timeout=2):
+        thread = self._thread
+        if thread is not None:
+            thread.join(timeout)
+
+
 def _no_ipv4(error):
     text = str(error).lower()
     return "no ipv4" in text or "nodename nor servname" in text or "name or service not known" in text or "gaierror" in text
@@ -632,6 +686,15 @@ class Client(object):
         self._cache = CatalogCache(self.profile / "catalog_cache.json")
         self._prewarming = False
         self._refreshing = set()
+        self._refresh_lock = threading.Lock()
+        self._refresh_result = ""
+        self._refresh_owner = None
+        self._refresh_scheduled = False
+        self._bg_refresh = None
+        self._progress_retry_at = 0
+        self._prefetch_lock = threading.Lock()
+        self._prefetching = set()
+        self._art = ArtPrefetcher(_POOL)
 
     def _session_path(self):
         return self.profile / "session.json"
@@ -659,6 +722,9 @@ class Client(object):
             body["profileId"] = profile_id
         if session_id:
             body["sessionId"] = session_id
+        exp = _jwt_exp(access)
+        if exp:
+            body["expires_at"] = exp
         self.profile.mkdir(parents=True, exist_ok=True)
         path = self._session_path()
         path.write_text(json.dumps(body), encoding="utf-8")
@@ -824,14 +890,61 @@ class Client(object):
         if not session:
             _fail("session")
         access = session["accessToken"]
-        if _token_fresh(access) or self._refreshed:
+        remaining = _token_remaining_ms(access, session.get("expires_at"))
+        if remaining is None or remaining > 300000:
             return access
-        self._refreshed = True
+        if remaining <= 0:
+            return self._refresh_locked()
+        self._refresh_background()
+        return access
+
+    def _refresh_background(self):
+        """One quiet refresh when the token is inside five minutes. Callers do not wait."""
+        with self._refresh_lock:
+            busy = self._refresh_scheduled or (self._bg_refresh is not None and self._bg_refresh.is_alive())
+            if busy:
+                return
+            self._refresh_scheduled = True
+            self._bg_refresh = threading.Thread(target=self._refresh_quiet, daemon=True)
+            self._bg_refresh.start()
+
+    def _refresh_quiet(self):
         try:
-            return self.refresh()
+            self._refresh_locked()
         except DisneyError:
-            self._refreshed = False
-            raise
+            return
+        finally:
+            with self._refresh_lock:
+                self._refresh_scheduled = False
+
+    def _refresh_locked(self, force=False, seen=""):
+        """One refresh at a time. A waiter uses the token another caller just stored."""
+        with self._refresh_lock:
+            session = self.load_session() or {}
+            access = session.get("accessToken") or ""
+            remaining = _token_remaining_ms(access, session.get("expires_at"))
+            if force and seen and access and access != seen:
+                return access
+            if not force and remaining is not None and remaining > 300000:
+                return access
+            owner = self._refresh_owner
+            if owner is not None and owner.is_alive() and owner is not threading.current_thread():
+                pass
+            else:
+                self._refresh_owner = threading.current_thread()
+                owner = None
+        if owner is not None:
+            owner.join(20)
+            session = self.load_session() or {}
+            return session.get("accessToken") or access
+        try:
+            new = self.refresh()
+            self._refresh_result = new
+            return new
+        finally:
+            with self._refresh_lock:
+                if self._refresh_owner is threading.current_thread():
+                    self._refresh_owner = None
 
     def refresh(self):
         session = self.load_session()
@@ -858,12 +971,16 @@ class Client(object):
         return access
 
     def _authed(self, url, payload=None, playback=False):
+        token = self.access_token()
         try:
-            return self._request(url, payload, self.access_token(), playback)
+            return self._request(url, payload, token, playback)
         except DisneyError as error:
             if error.status != 401:
                 raise
-            return self._request(url, payload, self.refresh(), playback)
+            fresh = self._refresh_locked(force=True, seen=token)
+            if not fresh or fresh == token:
+                raise
+            return self._request(url, payload, fresh, playback)
 
     def profiles(self):
         data = self._authed(
@@ -1525,6 +1642,7 @@ class Client(object):
             "media_id": telemetry.get("mediaId") or "",
             "fguid": telemetry.get("fguid") or "",
             "resource_id": resource_id,
+            "milestones": parse_milestones(data),
         }
 
     def saved_position(self, resource_id):
@@ -1566,6 +1684,8 @@ class Client(object):
         """POST Smooth-Dis's stream-sample to /telemetry. 404 and 410 keep the local position."""
         if not media_id or not fguid:
             return False
+        if time.time() < self._progress_retry_at:
+            return False
         sample = {
             "server": {"fguid": fguid, "mediaId": media_id},
             "client": {
@@ -1586,9 +1706,80 @@ class Client(object):
             self.transport("https://disney.api.edge.bamgrid.com/telemetry", [sample], headers)
         except DisneyError as error:
             if error.status in (404, 410):
+                self._progress_retry_at = time.time() + 15 * 60
                 return False
             raise
         return True
+
+    def report_progress_async(self, media_id, fguid, position_ms):
+        """Telemetry never blocks pause or stop. A 404 or 410 backs off for 15 minutes."""
+
+        def run():
+            try:
+                self.report_progress(media_id, fguid, position_ms)
+            except DisneyError:
+                return
+
+        threading.Thread(target=run, daemon=True).start()
+
+    def prefetch_page(self, page_id):
+        """Warm one title page. Cached and in-flight ids are not requested again."""
+        if not page_id:
+            return False
+        try:
+            self.ensure_profile()
+        except DisneyError:
+            return False
+        if self._cache.get((self._ensured, "page", page_id, 0)):
+            return False
+        with self._prefetch_lock:
+            if page_id in self._prefetching:
+                return False
+            self._prefetching.add(page_id)
+
+        def run():
+            try:
+                self.catalog_page("page", page_id)
+            except DisneyError:
+                return
+            finally:
+                with self._prefetch_lock:
+                    self._prefetching.discard(page_id)
+
+        threading.Thread(target=run, daemon=True).start()
+        return True
+
+    def prefetch_art(self, urls):
+        return self._art.submit(urls)
+
+    def load_track_prefs(self):
+        session = self.load_session() or {}
+        profile_id = session.get("profileId") or ""
+        store = _read_json(self.profile / "track_prefs.json")
+        row = (store.get("profiles") or {}).get(profile_id) if profile_id else {}
+        if not isinstance(row, dict):
+            row = {}
+        return {
+            "audio": row.get("audio") or "",
+            "subtitle": row.get("subtitle") or "",
+            "enabled": bool(row.get("enabled")),
+        }
+
+    def save_track_prefs(self, audio, subtitle, enabled):
+        session = self.load_session() or {}
+        profile_id = session.get("profileId") or ""
+        if not profile_id:
+            return
+        path = self.profile / "track_prefs.json"
+        store = _read_json(path)
+        profiles = store.get("profiles") if isinstance(store.get("profiles"), dict) else {}
+        profiles[profile_id] = {
+            "audio": audio or "",
+            "subtitle": subtitle or "",
+            "enabled": bool(enabled),
+        }
+        self.profile.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps({"profiles": profiles}), encoding="utf-8")
 
     def _merge_continue(self, remote):
         local = self.local_continue()
@@ -1637,20 +1828,258 @@ def _category_key(label):
     return key
 
 
-def _token_fresh(token):
-    """Account JWTs are refreshed inside the two-minute window Android uses."""
+def _jwt_exp(token):
+    """Unix expiry from a JWT, 0 when the payload is unreadable, None when it is not a JWT."""
     parts = (token or "").split(".")
     if len(parts) != 3:
-        return True
+        return None
     try:
         pad = "=" * (-len(parts[1]) % 4)
         payload = json.loads(base64.urlsafe_b64decode(parts[1] + pad))
-        exp = int(payload.get("exp") or 0)
+        return int(payload.get("exp") or 0)
     except (ValueError, TypeError):
-        return False
-    if exp <= 0:
-        return False
-    return exp * 1000 - time.time() * 1000 > 120000
+        return 0
+
+
+def _token_remaining_ms(token, expires_at=None):
+    """Milliseconds until expiry. None means the token has no readable clock."""
+    expiry = None
+    if expires_at not in (None, ""):
+        try:
+            expiry = float(expires_at)
+        except (TypeError, ValueError):
+            expiry = None
+        if expiry is not None:
+            if expiry < 1000000000000:
+                expiry *= 1000
+    if expiry is None:
+        exp = _jwt_exp(token)
+        if exp is None:
+            return None
+        expiry = exp * 1000
+    return expiry - time.time() * 1000
+
+
+def _token_fresh(token):
+    """True when the access token is more than five minutes from expiry."""
+    remaining = _token_remaining_ms(token)
+    if remaining is None:
+        return True
+    return remaining > 300000
+
+
+def _read_json(path):
+    if not path or not path.is_file():
+        return {}
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+_MILESTONE_START = {
+    "intro": ("intro_start", "ffei"),
+    "recap": ("recap_start", "ffec"),
+}
+_MILESTONE_END = {
+    "intro": ("intro_end", "lfei"),
+    "recap": ("recap_end", "lfec"),
+}
+_UP_NEXT_NAMES = ("up_next", "credits_start", "ffcr")
+
+
+def parse_milestones(node):
+    """Intro, recap, and up-next from named milestones or BAMGrid editorial codes."""
+    marks = {}
+
+    def add(name, value):
+        key = (name or "").strip().lower().replace("-", "_").replace(" ", "_")
+        if not key:
+            return
+        try:
+            millis = int(value)
+        except (TypeError, ValueError):
+            return
+        if millis < 0:
+            return
+        marks.setdefault(key, []).append(millis)
+
+    def walk(current, depth):
+        if depth > 8:
+            return
+        if isinstance(current, dict):
+            label = ""
+            for key in ("milestoneType", "type", "label", "name"):
+                if isinstance(current.get(key), str):
+                    label = current[key]
+                    break
+            if label:
+                for key in ("startMillis", "offsetMillis", "time", "offset"):
+                    if key in current and not isinstance(current.get(key), (dict, list)):
+                        add(label, current.get(key))
+                nested = current.get("milestoneTime")
+                if isinstance(nested, list):
+                    for child in nested:
+                        if isinstance(child, dict):
+                            for key in ("startMillis", "offsetMillis"):
+                                if key in child:
+                                    add(label, child.get(key))
+                        elif isinstance(child, (int, float)):
+                            add(label, child)
+            for key, value in current.items():
+                if not isinstance(key, str):
+                    continue
+                normal = key.strip().lower().replace("-", "_")
+                if isinstance(value, (int, float)) and not isinstance(value, bool):
+                    add(normal, value)
+                elif isinstance(value, dict) and normal in ("intro", "recap", "up_next", "credits"):
+                    if "startMillis" in value:
+                        add(normal + "_start" if normal in ("intro", "recap") else normal, value.get("startMillis"))
+                    if "endMillis" in value:
+                        add(normal + "_end", value.get("endMillis"))
+            for value in current.values():
+                if isinstance(value, (dict, list)):
+                    walk(value, depth + 1)
+        elif isinstance(current, list):
+            for child in current:
+                walk(child, depth + 1)
+
+    walk(node, 0)
+
+    def window(kind):
+        starts = []
+        ends = []
+        for name in _MILESTONE_START[kind]:
+            starts.extend(marks.get(name, []))
+        for name in _MILESTONE_END[kind]:
+            ends.extend(marks.get(name, []))
+        if not ends:
+            return None
+        start = min(starts) if starts else 0
+        later = [item for item in ends if item > start]
+        end = min(later) if later else None
+        if end is None:
+            return None
+        return (start, end)
+
+    up = []
+    for name in _UP_NEXT_NAMES:
+        up.extend(marks.get(name, []))
+    return {"intro": window("intro"), "recap": window("recap"), "up_next": min(up) if up else None}
+
+
+class PlaybackGuide(object):
+    """Skip Intro, Skip Recap, and Up Next from one playback timeline."""
+
+    def __init__(self, milestones, auto_skip=False, auto_next=False):
+        self.milestones = milestones or {}
+        self.auto_skip = bool(auto_skip)
+        self.auto_next = bool(auto_next)
+        self._seen = set()
+
+    def consider(self, position_ms, has_next=False, ended=False):
+        position = int(position_ms or 0)
+        if not ended:
+            for name, action, label in (
+                ("intro", "skip_intro", "Skip Intro"),
+                ("recap", "skip_recap", "Skip Recap"),
+            ):
+                span = self.milestones.get(name)
+                if not span or name in self._seen:
+                    continue
+                start, end = span
+                if start <= position < end:
+                    self._seen.add(name)
+                    return {"action": action, "seek_ms": end, "auto": self.auto_skip, "label": label}
+        if has_next and "up_next" not in self._seen:
+            up = self.milestones.get("up_next")
+            if ended or (up is not None and position >= up):
+                self._seen.add("up_next")
+                return {"action": "up_next", "seek_ms": None, "auto": self.auto_next, "label": "Up Next"}
+        return None
+
+
+def choose_tracks(audio, subtitles, prefs):
+    """Pick saved audio, full subtitles, or a forced subtitle when dialogue is foreign."""
+    prefs = prefs or {}
+    wanted_audio = (prefs.get("audio") or "").lower()
+    wanted_sub = (prefs.get("subtitle") or "").lower()
+    enabled = bool(prefs.get("enabled"))
+    audio_index = None
+    chosen_audio = ""
+    for stream in audio or []:
+        language = (stream.get("language") or "").lower()
+        if wanted_audio and (language == wanted_audio or language.startswith(wanted_audio[:2])):
+            audio_index = stream.get("index")
+            chosen_audio = language
+            break
+    if audio_index is None and audio:
+        chosen_audio = (audio[0].get("language") or "").lower()
+    subtitle_index = None
+    show = False
+    if enabled and wanted_sub:
+        for stream in subtitles or []:
+            language = (stream.get("language") or "").lower()
+            if stream.get("forced"):
+                continue
+            if language == wanted_sub or language.startswith(wanted_sub[:2]):
+                subtitle_index = stream.get("index")
+                show = True
+                break
+    elif not enabled and wanted_audio and (audio_index is not None or chosen_audio.startswith(wanted_audio[:2])):
+        for stream in subtitles or []:
+            if stream.get("forced"):
+                subtitle_index = stream.get("index")
+                show = True
+                break
+    return {"audio_index": audio_index, "subtitle_index": subtitle_index, "show": show}
+
+
+def prefs_from_active(audio, subtitles, audio_index, subtitle_index, showing):
+    """Remember the active languages. A forced subtitle does not turn full subtitles on."""
+    chosen_audio = ""
+    for stream in audio or []:
+        if stream.get("index") == audio_index:
+            chosen_audio = stream.get("language") or ""
+            break
+    chosen_sub = None
+    for stream in subtitles or []:
+        if stream.get("index") == subtitle_index:
+            chosen_sub = stream
+            break
+    enabled = bool(showing and chosen_sub and not chosen_sub.get("forced"))
+    return {
+        "audio": chosen_audio,
+        "subtitle": (chosen_sub.get("language") or "") if enabled else "",
+        "enabled": enabled,
+    }
+
+
+def next_in_season(rows, resource_id):
+    rows = rows or []
+    for index, row in enumerate(rows):
+        if row.get("resource_id") == resource_id and index + 1 < len(rows):
+            nxt = rows[index + 1]
+            if nxt.get("resource_id"):
+                return nxt
+    return None
+
+
+def normalize_streams(raw):
+    found = []
+    for index, item in enumerate(raw or []):
+        if isinstance(item, str):
+            found.append({"index": index, "language": item, "forced": False})
+        elif isinstance(item, dict):
+            found.append(
+                {
+                    "index": item.get("index", index),
+                    "language": item.get("language") or item.get("name") or "",
+                    "forced": bool(item.get("forced") or item.get("isforced")),
+                }
+            )
+    return found
 
 
 def _page_url(page_id):

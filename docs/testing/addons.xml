@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <addons>
-<addon id="plugin.video.kodidisney" name="Smooth Disney+" version="0.2.18" provider-name="AgreeWithScotty">
+<addon id="plugin.video.kodidisney" name="Smooth Disney+" version="0.2.19" provider-name="AgreeWithScotty">
   <requires>
     <import addon="xbmc.python" version="3.0.1"/>
     <import addon="inputstream.adaptive" version="21.5.0"/>
@@ -16,7 +16,7 @@
     <platform>all</platform>
     <license>GPL-3.0-only</license>
     <source>https://github.com/AgreeWithScotty/KodiDisney</source>
-    <news>0.2.18[CR]- The first screen uses titles already inside the Disney page, with no extra set request. Menu clicks return immediately and load in the background.</news>
+    <news>0.2.19[CR]- Resting on a title warms its page, the next titles, and the artwork beside the cursor. Skip Intro, Skip Recap, and Up Next follow Disney's playback markers, and watch progress, the access token, and audio and subtitle choices stay in sync.</news>
     <assets>
       <icon>icon.png</icon>
       <fanart>fanart.jpg</fanart>

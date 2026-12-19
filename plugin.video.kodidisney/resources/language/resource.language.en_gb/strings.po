@@ -18,3 +18,11 @@ msgstr "Standard"
 msgctxt "#30003"
 msgid "High"
 msgstr "High"
+
+msgctxt "#30004"
+msgid "Auto-skip intro and recap"
+msgstr "Auto-skip intro and recap"
+
+msgctxt "#30005"
+msgid "Auto-play next episode"
+msgstr "Auto-play next episode"

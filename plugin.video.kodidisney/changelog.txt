@@ -1,3 +1,11 @@
+0.2.19
+- Resting on a title for a moment prefetches its page. Nearing the end of a rail or season loads the next page in the background.
+- Skip Intro, Skip Recap, and Up Next follow Disney's playback milestones. Auto-skip and auto-play are optional settings.
+- Playback progress is sent to Disney without blocking pause or stop, and a missing progress endpoint waits 15 minutes before trying again.
+- The access token refreshes in the background inside five minutes of expiry, and one HTTP 401 refreshes it and retries the request.
+- Audio and subtitle choices are remembered for the profile, including forced subtitles when the soundtrack matches your language.
+- The next few posters, heroes, and logos are fetched on one background worker.
+
 0.2.18
 - Home and hubs paint from the titles already included in the Disney page. A set request waits until you scroll for more.
 - globalNav and deeplink targets stay in the saved catalog, so the next open does not ask for them again.

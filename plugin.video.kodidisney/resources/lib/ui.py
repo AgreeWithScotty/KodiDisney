@@ -166,6 +166,49 @@ def open_home(client, showcase=False, activate_timeout=8):
     del window
 
 
+class FocusAhead(object):
+    """Debounce a resting title, then warm its page and the next rail page."""
+
+    def __init__(self, prefetch_page, prefetch_next, prefetch_art, delay=0.3):
+        self.prefetch_page = prefetch_page
+        self.prefetch_next = prefetch_next
+        self.prefetch_art = prefetch_art
+        self.delay = delay
+        self.token = 0
+        self._lock = threading.Lock()
+
+    def move(self, item, index, count, nxt, art_urls):
+        with self._lock:
+            self.token += 1
+            token = self.token
+        if art_urls and self.prefetch_art:
+            self.prefetch_art(art_urls)
+
+        def rest():
+            time.sleep(self.delay)
+            with self._lock:
+                if token != self.token:
+                    return
+            page_id = (item or {}).get("page_id") or ""
+            if page_id and self.prefetch_page:
+                self.prefetch_page(page_id)
+            if nxt and count - index <= 5 and self.prefetch_next:
+                self.prefetch_next(nxt)
+
+        threading.Thread(target=rest, daemon=True).start()
+        return token
+
+
+def nearby_art(rows, index, count=4):
+    urls = []
+    for row in (rows or [])[index + 1 : index + 1 + count]:
+        for key in ("poster", "art", "logo"):
+            url = row.get(key) or ""
+            if isinstance(url, str) and url.startswith("https://") and url not in urls:
+                urls.append(url)
+    return urls
+
+
 class SmoothWindow(xbmcgui.WindowXML):
     def __init__(self, *args, **kwargs):
         self.client = None
@@ -330,6 +373,7 @@ class SmoothWindow(xbmcgui.WindowXML):
             return
         if self.view == "episodes" and action_id in (3, 4):
             self._nudge_list(910, "episode_pos", len(self.episode_rows), -1 if action_id == 3 else 1)
+            self._schedule_focus(self.episode_rows, getattr(self, "episode_pos", 0), self.page_next)
             return
         if self.view in ("studios", "brands", "genres") and action_id in (1, 2):
             self._nudge_arc(-1 if action_id == 1 else 1)
@@ -337,10 +381,8 @@ class SmoothWindow(xbmcgui.WindowXML):
         if action_id in (9, 10, 13, 92):
             self._back()
             return
-        if self.view == "home" and action_id in (3, 4):
+        if self.view in ("home", "search", "continue") and action_id in (3, 4):
             self._sync_focused_row()
-            if action_id == 4:
-                self._maybe_more()
         if self.view == "menu":
             focus = self.getFocusId()
             if focus in dict(MENU):
@@ -745,6 +787,7 @@ class SmoothWindow(xbmcgui.WindowXML):
         self.origin = "menu"
         self._show(view, remember=False)
         self._apply_hero(self.results[0])
+        self._schedule_focus(self.results, 0, self.page_next)
 
     def _fill_rail(self, rows):
         listing = self.getControl(700)
@@ -761,39 +804,63 @@ class SmoothWindow(xbmcgui.WindowXML):
         index = listing.getSelectedPosition()
         if 0 <= index < len(self.results):
             self._apply_hero(self.results[index])
+            self._schedule_focus(self.results, index, self.page_next)
 
-    def _maybe_more(self):
-        nxt = self.page_next
-        if not nxt or not self.results:
+    def _ahead(self):
+        if getattr(self, "_focus_ahead", None) is None:
+            self._focus_ahead = FocusAhead(
+                lambda page_id: self.client.prefetch_page(page_id) if self.client and hasattr(self.client, "prefetch_page") else None,
+                self._prefetch_next,
+                lambda urls: self.client.prefetch_art(urls) if self.client and hasattr(self.client, "prefetch_art") else None,
+            )
+        return self._focus_ahead
+
+    def _schedule_focus(self, rows, index, nxt):
+        if not self.client or not hasattr(self.client, "prefetch_page"):
             return
-        listing = self.getControl(700)
-        # Smooth-Dis prefetches when the focused row is within 80 of the end.
-        if listing.getSelectedPosition() + 80 < listing.size():
+        item = rows[index] if rows and 0 <= index < len(rows) else None
+        self._ahead().move(item, index, len(rows or []), nxt, nearby_art(rows, index))
+
+    def _prefetch_next(self, nxt):
+        """Append the following page off the UI thread. A moved focus drops it."""
+        if not nxt or not self.client:
             return
+        token = getattr(self, "_nav_token", 0)
+        focus = self._ahead().token
+        marker = (nxt.get("kind"), nxt.get("ref"), nxt.get("offset"), nxt.get("feed") is not None)
+        if getattr(self, "_page_prefetch", None) == marker:
+            return
+        self._page_prefetch = marker
         try:
-            added = []
-            hops = 0
-            page = None
-            while hops < 6:
-                if nxt.get("feed") is not None:
-                    page = self.client.browse_feed(nxt["feed"])
-                else:
-                    page = self.client.catalog_page(nxt["kind"], nxt["ref"], nxt.get("offset") or 0)
-                fresh = [row for row in page["rows"] if row.get("title")]
-                self.master_rows.extend(fresh)
-                added.extend(row for row in fresh if keep_row(row, self.format))
-                nxt = page["next"]
-                self.page_next = nxt
-                if added or not nxt:
-                    break
-                hops += 1
-        except DisneyError as error:
-            _surface(error, self)
-            self.page_next = None
+            if nxt.get("feed") is not None:
+                page = self.client.browse_feed(nxt["feed"])
+            else:
+                page = self.client.catalog_page(nxt["kind"], nxt["ref"], nxt.get("offset") or 0)
+        except DisneyError:
+            return
+        if token != getattr(self, "_nav_token", 0) or focus != self._ahead().token:
+            return
+        fresh = [row for row in page.get("rows") or [] if row.get("title")]
+        self.master_rows.extend(fresh)
+        added = [row for row in fresh if keep_row(row, self.format)]
+        self.page_next = page.get("next")
+        self._page_prefetch = None
+        if self.view == "episodes":
+            self.episode_rows.extend(added)
+            try:
+                listing = self.getControl(910)
+                for row in added:
+                    listing.addItem(_episode_item(self._with_progress(row), len(self.episode_rows)))
+            except (RuntimeError, NameError):
+                return
             return
         self.results.extend(added)
-        for row in added:
-            listing.addItem(_rail_item(row))
+        try:
+            listing = self.getControl(700)
+            for row in added:
+                listing.addItem(_rail_item(self._with_progress(row)))
+        except RuntimeError:
+            return
 
     def _activate(self, item):
         if not item:
@@ -1336,6 +1403,7 @@ class SmoothWindow(xbmcgui.WindowXML):
         self.getControl(903).setLabel(season.get("title") or "Episodes")
         self._show_image(901, display_art(season))
         self._show("episodes", remember=False)
+        self._schedule_focus(self.episode_rows, 0, self.page_next)
 
     def _activate_listed(self, rows, control_id):
         index = self.getControl(control_id).getSelectedPosition()

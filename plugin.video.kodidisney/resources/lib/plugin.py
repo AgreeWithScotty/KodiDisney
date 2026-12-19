@@ -12,7 +12,16 @@ import xbmcgui
 import xbmcplugin
 import xbmcvfs
 
-from resources.lib.disney import Client, DisneyError, license_key
+from resources.lib.disney import (
+    Client,
+    DisneyError,
+    PlaybackGuide,
+    choose_tracks,
+    license_key,
+    next_in_season,
+    normalize_streams,
+    prefs_from_active,
+)
 
 
 def run(argv, transport=None):
@@ -152,6 +161,27 @@ _PLAYER = None
 _PlayerBase = getattr(xbmc, "Player", object)
 
 
+def apply_playback_decision(target, decision):
+    """Auto-skip seeks. Auto-play starts the next episode. Otherwise show the prompt."""
+    if not decision:
+        return "idle"
+    if decision.get("auto") and decision.get("action") in ("skip_intro", "skip_recap"):
+        target.seek_ms(decision.get("seek_ms") or 0)
+        return "seek"
+    if decision.get("auto") and decision.get("action") == "up_next":
+        target.play_next()
+        return "next"
+    target.prompt(decision.get("label") or "")
+    return "prompt"
+
+
+def _addon_flag(name):
+    try:
+        return xbmcaddon.Addon("plugin.video.kodidisney").getSetting(name) == "true"
+    except Exception:
+        return False
+
+
 class ProgressPlayer(_PlayerBase):
     """Stay referenced so Kodi delivers stop, end, and pause. Sample about every 8 seconds."""
 
@@ -165,21 +195,34 @@ class ProgressPlayer(_PlayerBase):
         self.position = 0.0
         self.duration = 0.0
         self.closed = False
+        self.offer = None
+        self.guide = PlaybackGuide(
+            (plan or {}).get("milestones") or {},
+            auto_skip=_addon_flag("auto_skip"),
+            auto_next=_addon_flag("auto_next"),
+        )
+
+    def onAVStarted(self):
+        self.apply_tracks(self._audio_streams(), self._subtitle_streams())
+
+    def onAVChange(self):
+        self.remember_tracks(self._audio_streams(), self._subtitle_streams())
 
     def onPlayBackPaused(self):
-        self._save(False)
+        self._save(False, remote=True)
 
     def onPlayBackStopped(self):
         self.closed = True
-        self._save(False)
+        self._save(False, remote=True)
         self._refresh()
 
     def onPlayBackEnded(self):
         self.closed = True
-        self._save(True)
+        self._save(True, remote=True)
+        self.review(int(self.position * 1000), ended=True)
         self._refresh()
 
-    def _save(self, ended):
+    def _save(self, ended, remote=False):
         try:
             if self.isPlaying():
                 self.position = float(self.getTime() or 0)
@@ -187,6 +230,8 @@ class ProgressPlayer(_PlayerBase):
         except Exception:
             pass
         if self.duration <= 0 and self.position <= 0:
+            if remote:
+                self._send_remote()
             return
         self.client.remember_progress(
             self.plan.get("resource_id"),
@@ -195,6 +240,92 @@ class ProgressPlayer(_PlayerBase):
             ended,
             self.row,
         )
+        if remote:
+            self._send_remote()
+
+    def _send_remote(self):
+        send = getattr(self.client, "report_progress_async", None)
+        if not send:
+            return
+        send(self.plan.get("media_id") or "", self.plan.get("fguid") or "", int(self.position * 1000))
+
+    def review(self, position_ms, ended=False):
+        decision = self.guide.consider(position_ms, has_next=self._has_next(), ended=ended)
+        if decision:
+            self.offer = decision
+            apply_playback_decision(self, decision)
+        return decision
+
+    def seek_ms(self, millis):
+        try:
+            self.seekTime(float(millis) / 1000.0)
+        except Exception:
+            return
+
+    def prompt(self, label):
+        try:
+            xbmcgui.Dialog().notification("Smooth Disney+", label, xbmcgui.NOTIFICATION_INFO, 4000)
+        except Exception:
+            return
+
+    def play_next(self):
+        nxt = self._next_row()
+        if not nxt:
+            return
+        try:
+            play_now(self.client, nxt.get("resource_id"), nxt, self.window)
+        except Exception:
+            return
+
+    def _has_next(self):
+        return self._next_row() is not None
+
+    def _next_row(self):
+        rows = getattr(self.window, "episode_rows", None) if self.window is not None else None
+        return next_in_season(rows, (self.plan or {}).get("resource_id") or (self.row or {}).get("resource_id"))
+
+    def _audio_streams(self):
+        try:
+            raw = self.getAvailableAudioStreams()
+        except Exception:
+            raw = []
+        return normalize_streams(raw)
+
+    def _subtitle_streams(self):
+        try:
+            raw = self.getAvailableSubtitleStreams()
+        except Exception:
+            raw = []
+        return normalize_streams(raw)
+
+    def apply_tracks(self, audio, subtitles):
+        choice = choose_tracks(audio, subtitles, self.client.load_track_prefs())
+        if choice.get("audio_index") is not None:
+            try:
+                self.setAudioStream(choice["audio_index"])
+            except Exception:
+                pass
+        if choice.get("subtitle_index") is not None:
+            try:
+                self.setSubtitleStream(choice["subtitle_index"])
+            except Exception:
+                pass
+        try:
+            self.showSubtitles(bool(choice.get("show")))
+        except Exception:
+            pass
+        return choice
+
+    def remember_tracks(self, audio, subtitles):
+        try:
+            audio_index = self.getAudioStream()
+            subtitle_index = self.getSubtitleStream()
+            showing = bool(self.getSubtitles())
+        except Exception:
+            return None
+        prefs = prefs_from_active(audio, subtitles, audio_index, subtitle_index, showing)
+        self.client.save_track_prefs(prefs["audio"], prefs["subtitle"], prefs["enabled"])
+        return prefs
 
     def _refresh(self):
         window = self.window
@@ -237,25 +368,26 @@ def _watch_progress(player):
             except Exception:
                 pass
         last_sent = 0
+        last_saved = 0
         while player.isPlaying() and not player.closed:
-            player._save(False)
-            if time.time() - last_sent >= 30:
-                _send_progress(player.client, player.plan, int(player.position * 1000))
-                last_sent = time.time()
-            xbmc.sleep(8000)
+            now = time.time()
+            try:
+                player.position = float(player.getTime() or 0)
+            except Exception:
+                pass
+            player.review(int(player.position * 1000))
+            if now - last_saved >= 8:
+                player._save(False)
+                last_saved = now
+            if now - last_sent >= 30:
+                player._send_remote()
+                last_sent = now
+            xbmc.sleep(1000)
         if not player.closed and player.duration > 0:
-            player._save(False)
-            _send_progress(player.client, player.plan, int(player.position * 1000))
+            player._save(False, remote=True)
             player._refresh()
 
     threading.Thread(target=run, daemon=True).start()
-
-
-def _send_progress(client, plan, position):
-    try:
-        client.report_progress(plan.get("media_id") or "", plan.get("fguid") or "", position)
-    except DisneyError:
-        return
 
 
 def _play(handle, client, resource_id):

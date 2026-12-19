@@ -340,6 +340,7 @@ def main():
     fast_0216()
     sticky_0217()
     inline_0218()
+    features_0219()
 
 
 def otp_redeem_shape():
@@ -1894,6 +1895,255 @@ def inline_0218():
         raise SystemExit("stale worker overwrote the menu")
     print("== inline 0.2.18 ==")
     print(" calls", len(calls), "click_ms", int(elapsed * 1000))
+
+
+def _jwt(exp):
+    import base64
+    import json
+
+    payload = base64.urlsafe_b64encode(json.dumps({"exp": int(exp)}).encode("utf-8")).decode("ascii").rstrip("=")
+    return "eyJhbGciOiJub25lIn0." + payload + ".sig"
+
+
+def features_0219():
+    """Focus prefetch, milestones, progress backoff, token refresh, tracks, and artwork."""
+    import tempfile
+    import threading
+    import time
+
+    from resources.lib.disney import (
+        ArtPrefetcher,
+        Client,
+        DisneyError,
+        PlaybackGuide,
+        choose_tracks,
+        parse_milestones,
+        prefs_from_active,
+    )
+    from resources.lib.plugin import ProgressPlayer, apply_playback_decision
+    from resources.lib.ui import FocusAhead
+
+    pages = []
+    nexts = []
+    arts = []
+    ahead = FocusAhead(pages.append, nexts.append, arts.append, delay=0.3)
+    ahead.move({"page_id": "cold"}, 0, 30, {"kind": "set", "ref": "early", "offset": 0}, ["https://cdn/cold.jpg"])
+    ahead.move({"page_id": "resting"}, 1, 30, {"kind": "set", "ref": "early", "offset": 0}, ["https://cdn/rest.jpg"])
+    time.sleep(0.12)
+    if pages:
+        raise SystemExit("focus prefetch was not debounced %s" % pages)
+    time.sleep(0.4)
+    if pages != ["resting"] or nexts:
+        raise SystemExit("debounce %s %s" % (pages, nexts))
+    ahead.move({"page_id": "tail"}, 26, 30, {"kind": "season", "ref": "season-1", "offset": 40}, ["https://cdn/tail.jpg"])
+    time.sleep(0.45)
+    if not nexts or nexts[-1]["ref"] != "season-1":
+        raise SystemExit("near-end prefetch %s" % nexts)
+    if arts[0] != ["https://cdn/cold.jpg"]:
+        raise SystemExit("art window %s" % arts)
+
+    codes = parse_milestones(
+        {
+            "milestones": [
+                {"milestoneType": "FFEI", "offsetMillis": 0},
+                {"milestoneType": "LFEI", "offsetMillis": 5000},
+                {"milestoneType": "FFEC", "offsetMillis": 5000},
+                {"milestoneType": "LFEC", "offsetMillis": 8000},
+                {"milestoneType": "FFCR", "offsetMillis": 20000},
+            ]
+        }
+    )
+    named = parse_milestones({"intro_start": 0, "intro_end": 5000, "recap_start": 5000, "recap_end": 8000, "credits_start": 20000})
+    if codes != named:
+        raise SystemExit("milestones %s %s" % (codes, named))
+    guide = PlaybackGuide(codes, auto_skip=False, auto_next=False)
+    intro = guide.consider(1000)
+    if not intro or intro["action"] != "skip_intro" or intro["auto"] or intro["seek_ms"] != 5000:
+        raise SystemExit("skip intro %s" % intro)
+    if guide.consider(1000):
+        raise SystemExit("intro prompted twice")
+    recap = guide.consider(6000)
+    if not recap or recap["action"] != "skip_recap" or recap["seek_ms"] != 8000:
+        raise SystemExit("skip recap %s" % recap)
+    up = guide.consider(20000, has_next=True)
+    if not up or up["action"] != "up_next" or up["auto"]:
+        raise SystemExit("up next %s" % up)
+    auto = PlaybackGuide(named, auto_skip=True, auto_next=True)
+
+    class Target(object):
+        def __init__(self):
+            self.actions = []
+
+        def seek_ms(self, millis):
+            self.actions.append(("seek", millis))
+
+        def play_next(self):
+            self.actions.append("next")
+
+        def prompt(self, label):
+            self.actions.append(("prompt", label))
+
+    target = Target()
+    if apply_playback_decision(target, auto.consider(100)) != "seek" or target.actions != [("seek", 5000)]:
+        raise SystemExit("auto skip %s" % target.actions)
+    ended = PlaybackGuide({}, auto_next=False)
+    prompt = ended.consider(0, has_next=True, ended=True)
+    if not prompt or prompt["label"] != "Up Next" or prompt["auto"]:
+        raise SystemExit("manual up next %s" % prompt)
+
+    class Pool(object):
+        def __init__(self):
+            self.urls = []
+
+        def exchange(self, request, timeout, ipv4=None):
+            time.sleep(0.08)
+            self.urls.append(request.full_url)
+
+    pool = Pool()
+    prefetcher = ArtPrefetcher(pool, limit=4)
+    started = time.time()
+    accepted = prefetcher.submit(["https://cdn/%d.jpg" % index for index in range(8)])
+    if time.time() - started >= 0.05 or len(accepted) != 4:
+        raise SystemExit("art prefetch blocked %s" % accepted)
+    prefetcher.join()
+    if prefetcher.fetched != accepted:
+        raise SystemExit("art fetched %s" % prefetcher.fetched)
+    prefetcher.submit(["https://cdn/0.jpg", "https://cdn/9.jpg"])
+    prefetcher.join()
+    if prefetcher.fetched.count("https://cdn/0.jpg") != 1 or "https://cdn/9.jpg" not in prefetcher.fetched:
+        raise SystemExit("art dedupe %s" % prefetcher.fetched)
+
+    calls = []
+
+    def slow_page(url, payload, headers):
+        calls.append(url)
+        time.sleep(0.2)
+        return {"data": {"page": {"containers": [{"type": "view", "visuals": {"title": "Andor"}, "actions": [{"type": "browse", "pageId": "andor"}]}]}}}
+
+    folder = tempfile.mkdtemp(prefix="kodidisney-prefetch-")
+    client = Client(folder, transport=slow_page)
+    client.save_session("opaque-token", "refresh-token", "profile-1")
+    if not client.prefetch_page("andor") or client.prefetch_page("andor"):
+        raise SystemExit("in-flight page prefetch was not deduped")
+    time.sleep(0.45)
+    if client.prefetch_page("andor"):
+        raise SystemExit("cached page was fetched again")
+    if len([url for url in calls if "/page/" in url]) != 1:
+        raise SystemExit("page calls %s" % calls)
+
+    posted = {"n": 0}
+
+    def telemetry(url, payload, headers):
+        posted["n"] += 1
+        if "telemetry" in url:
+            time.sleep(0.25)
+            raise DisneyError("http", status=404)
+        return {}
+
+    progress = Client(tempfile.mkdtemp(prefix="kodidisney-progress-"), transport=telemetry)
+    progress.save_session("opaque-token", "refresh-token", "profile-1")
+    started = time.time()
+    progress.report_progress_async("media-1", "fguid-1", 1000)
+    if time.time() - started >= 0.05:
+        raise SystemExit("progress sync blocked pause")
+    time.sleep(0.45)
+    if posted["n"] != 1 or progress.report_progress("media-1", "fguid-1", 2000):
+        raise SystemExit("404 backoff %s" % posted)
+    progress._progress_retry_at = 0
+
+    def gone(url, payload, headers):
+        posted["n"] += 1
+        raise DisneyError("http", status=410)
+
+    progress.transport = gone
+    if progress.report_progress("media-1", "fguid-1", 3000):
+        raise SystemExit("410 was accepted")
+    if progress.report_progress("media-1", "fguid-1", 4000) or posted["n"] != 2:
+        raise SystemExit("410 backoff %s" % posted)
+
+    refreshes = []
+
+    def token_transport(url, payload, headers):
+        text = "" if payload is None else str(payload)
+        if "refreshToken" in text and "mutation" in text:
+            refreshes.append(1)
+            time.sleep(0.05)
+            return {
+                "extensions": {
+                    "sdk": {
+                        "token": {
+                            "accessToken": _jwt(int(time.time()) + 90000 + len(refreshes)),
+                            "refreshToken": "refresh-%s" % len(refreshes),
+                        }
+                    }
+                },
+                "data": {"me": {}},
+            }
+        if "/page/" in url:
+            token_transport.hits += 1
+            if token_transport.hits == 1:
+                raise DisneyError("http", status=401)
+            return {"data": {"page": {"containers": [{"type": "view", "visuals": {"title": "Hub"}, "actions": [{"type": "browse", "pageId": "hub"}]}]}}}
+        return {"data": {"me": {}}}
+
+    token_transport.hits = 0
+    soon = Client(tempfile.mkdtemp(prefix="kodidisney-token-"), transport=token_transport)
+    soon.save_session(_jwt(int(time.time()) + 240), "refresh-1", "profile-1")
+    returned = []
+    started = time.time()
+
+    def grab():
+        returned.append(soon.access_token())
+
+    threads = [threading.Thread(target=grab) for _ in range(5)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join()
+    if time.time() - started >= 0.2:
+        raise SystemExit("token refresh blocked the caller")
+    soon._bg_refresh.join(2)
+    if len(refreshes) != 1 or any(item == soon.load_session()["accessToken"] for item in returned):
+        raise SystemExit("proactive refresh %s %s" % (len(refreshes), len(returned)))
+    denied = Client(tempfile.mkdtemp(prefix="kodidisney-401-"), transport=token_transport)
+    denied.save_session(_jwt(int(time.time()) + 7200), "refresh-1", "profile-1")
+    before = len(refreshes)
+    page = denied.catalog_page("page", "hub")
+    if page["rows"][0]["title"] != "Hub" or len(refreshes) != before + 1 or token_transport.hits != 2:
+        raise SystemExit("401 retry %s %s %s" % (page, len(refreshes) - before, token_transport.hits))
+
+    audio = [{"index": 0, "language": "en"}, {"index": 1, "language": "es"}]
+    subtitles = [{"index": 0, "language": "es", "forced": False}, {"index": 1, "language": "en", "forced": True}]
+    forced = choose_tracks(audio, subtitles, {"audio": "en", "subtitle": "", "enabled": False})
+    if forced["audio_index"] != 0 or forced["subtitle_index"] != 1 or not forced["show"]:
+        raise SystemExit("forced subtitle %s" % forced)
+    full = choose_tracks(audio, subtitles, {"audio": "en", "subtitle": "es", "enabled": True})
+    if full["subtitle_index"] != 0 or not full["show"]:
+        raise SystemExit("full subtitle %s" % full)
+    remembered = prefs_from_active(audio, subtitles, 1, 0, True)
+    if remembered["audio"] != "es" or remembered["subtitle"] != "es" or not remembered["enabled"]:
+        raise SystemExit("track change %s" % remembered)
+    tracks = Client(tempfile.mkdtemp(prefix="kodidisney-tracks-"), transport=lambda *args: {})
+    tracks.save_session("opaque-token", "refresh-token", "profile-1")
+    tracks.save_track_prefs(remembered["audio"], remembered["subtitle"], remembered["enabled"])
+    if tracks.load_track_prefs() != remembered:
+        raise SystemExit("track file %s" % tracks.load_track_prefs())
+    seen = []
+    player = ProgressPlayer(tracks, {"resource_id": "ep", "milestones": codes, "media_id": "m", "fguid": "f"}, {"resource_id": "ep"}, None)
+    player.setAudioStream = lambda index: seen.append(("audio", index))
+    player.setSubtitleStream = lambda index: seen.append(("sub", index))
+    player.showSubtitles = lambda enabled: seen.append(("show", enabled))
+    player.apply_tracks(audio, subtitles)
+    if ("audio", 1) not in seen or ("sub", 0) not in seen:
+        raise SystemExit("apply tracks %s" % seen)
+    player.getAudioStream = lambda: 0
+    player.getSubtitleStream = lambda: 1
+    player.getSubtitles = lambda: True
+    player.remember_tracks(audio, subtitles)
+    if tracks.load_track_prefs()["enabled"]:
+        raise SystemExit("forced subtitle was stored as a full subtitle preference")
+    print("== disney 0.2.19 ==")
+    print(" prefetch", len(pages), "art", len(prefetcher.fetched), "refresh", len(refreshes))
 
 
 if __name__ == "__main__":
